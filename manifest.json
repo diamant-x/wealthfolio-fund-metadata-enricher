@@ -1,7 +1,7 @@
 {
   "id": "wealthfolio-fund-metadata-enricher",
   "name": "Fund Metadata Enricher",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Review and apply FundFacts metadata to Wealthfolio assets without changing importers.",
   "license": "MIT",
   "main": "addon.js",

@@ -55,6 +55,7 @@ describe('asset enrichment state', () => {
       assets: {
         getProfile: async () => profile,
         updateProfile: async (payload: Asset) => {
+          expect(payload.notes).toBeTypeOf('string');
           profile = { ...profile, ...payload };
           return profile;
         },

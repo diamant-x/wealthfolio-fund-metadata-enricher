@@ -3,6 +3,9 @@
 Standalone Wealthfolio addon for reviewing and applying FundFacts metadata to
 assets found in activity history, including fully closed positions.
 
+Provider alternatives and evaluation criteria for FundFacts coverage gaps are
+documented in [`docs/provider-alternatives.md`](docs/provider-alternatives.md).
+
 ## Phase 1
 
 - Discovers assets referenced by all activities.

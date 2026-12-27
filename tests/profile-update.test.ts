@@ -27,4 +27,19 @@ describe('full asset profile updates', () => {
       providerConfig: { existing: { enabled: true } },
     });
   });
+
+  it('serializes absent host Notes as an empty string', () => {
+    const profile: Asset = {
+      id: 'asset-a',
+      kind: 'INVESTMENT',
+      name: 'Fund',
+      notes: null,
+      quoteMode: 'MANUAL',
+      quoteCcy: 'EUR',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    expect(mergeAssetProfileUpdate(profile, {}).notes).toBe('');
+  });
 });

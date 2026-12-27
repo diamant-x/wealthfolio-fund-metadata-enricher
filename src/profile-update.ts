@@ -10,7 +10,9 @@ export function mergeAssetProfileUpdate(
       ? changes.displayCode
       : profile.displayCode ?? null,
     name: 'name' in changes ? changes.name : profile.name ?? null,
-    notes: 'notes' in changes ? changes.notes : profile.notes ?? null,
+    notes: 'notes' in changes
+      ? changes.notes ?? ''
+      : profile.notes ?? '',
     kind: 'kind' in changes ? changes.kind : profile.kind ?? null,
     quoteMode: 'quoteMode' in changes
       ? changes.quoteMode
