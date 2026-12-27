@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   filterInventoryRows,
   isSelectableInventoryAsset,
+  shouldUseCachedFundFacts,
   sortInventoryRows,
   validateSelection,
 } from '../src/inventory-state';
@@ -37,12 +38,19 @@ function row(
     sourceHint: 'activity',
     providerStatus: 'none',
     lastFetchedAt: null,
+    cacheExpiresAt: null,
     lastAppliedAt: null,
     ...overrides,
   };
 }
 
 describe('inventory visibility and selection', () => {
+  it('uses cache by default and bypasses it for explicit force refresh', () => {
+    const cached = row('cached', { providerStatus: 'cached' });
+    expect(shouldUseCachedFundFacts(cached, false)).toBe(true);
+    expect(shouldUseCachedFundFacts(cached, true)).toBe(false);
+  });
+
   it('hides enriched assets until explicitly included', () => {
     const rows = [
       row('missing'),

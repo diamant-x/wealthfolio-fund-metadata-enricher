@@ -6,17 +6,29 @@ export interface FundFactsProfile {
   regionFocus?: string;
   regionTilt?: string;
   sectorTilt?: string;
-  rules?: Record<string, unknown>;
+  rules?: string | Record<string, unknown> | null;
 }
 
 export interface FundFactsAllocation {
   label: string;
-  weight?: number | string;
+  weight?: number | string | null;
+}
+
+export interface FundFactsKeyFacts {
+  assetClass?: string | null;
+  subAsset?: string | null;
+  currency?: string | null;
+  aum?: string | null;
+  inception?: string | null;
+  distribution?: string | null;
+  holdings?: number | null;
+  manager?: string | null;
 }
 
 export interface FundFactsEnvelope {
   isin: string;
   name?: string | null;
+  demo?: boolean;
   issuer?: string | null;
   domicile?: string | null;
   cached?: boolean;
@@ -26,16 +38,35 @@ export interface FundFactsEnvelope {
     name?: string | null;
     issuer?: string | null;
     domicile?: string | null;
-    dataAsOf?: string;
-    investmentObjective?: string;
+    dataAsOf?: string | null;
+    investmentObjective?: string | null;
+    keyFacts?: FundFactsKeyFacts | null;
     profile?: FundFactsProfile;
-    riskRating?: number | string;
-    sfdrArticle?: string;
+    structure?: string | null;
+    securityType?: string | null;
+    shareClass?: string | null;
+    replication?: string | null;
+    benchmarkName?: string | null;
+    generatedAt?: string | null;
+    riskRating?: number | string | null;
+    sfdrArticle?: number | string | null;
     sector?: FundFactsAllocation[];
     geography?: FundFactsAllocation[];
     region?: FundFactsAllocation[];
     assetAllocation?: FundFactsAllocation[];
   };
+}
+
+export interface RawFundFactsCacheRecord {
+  schemaVersion: 2;
+  provider: 'FundFacts';
+  isin: string;
+  sourceUrl: string;
+  fetchedAt: string;
+  rawJson: string;
+  appliedAssetId: string | null;
+  appliedAt: string | null;
+  appliedFields: string[];
 }
 
 export interface ProposedTag {
@@ -53,15 +84,30 @@ export interface NormalizedFundFactsRecord {
   provider: 'FundFacts';
   sourceUrl: string;
   fetchedAt: string;
+  demo?: boolean;
+  cached?: boolean;
+  generatedAt?: string | null;
+  keyFacts?: FundFactsKeyFacts | null;
   appliedAt: string | null;
   dataAsOf: string | null;
   name: string | null;
   issuer: string | null;
+  manager?: string | null;
   domicile: string | null;
+  structure?: string | null;
+  securityType?: string | null;
+  shareClass?: string | null;
+  replication?: string | null;
+  assetClass?: string | null;
+  subAsset?: string | null;
+  benchmarkName?: string | null;
+  fundCurrency?: string | null;
+  holdingsCount?: number | null;
+  expiresAt?: string | null;
   investmentObjective: string | null;
   profile: FundFactsProfile | null;
   riskRating: number | string | null;
-  sfdrArticle: string | null;
+  sfdrArticle: number | string | null;
   sectors: FundFactsAllocation[];
   regions: FundFactsAllocation[];
   geography: FundFactsAllocation[];

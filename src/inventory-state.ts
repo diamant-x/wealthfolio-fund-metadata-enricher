@@ -49,6 +49,13 @@ export function isSelectableInventoryAsset(
     && (includeEnriched || row.enrichmentState !== 'enriched');
 }
 
+export function shouldUseCachedFundFacts(
+  row: InventoryAsset,
+  forceRefresh: boolean,
+): boolean {
+  return row.providerStatus === 'cached' && !forceRefresh;
+}
+
 export function sortInventoryRows(rows: InventoryAsset[]): InventoryAsset[] {
   const stateRank = {
     'not-enriched': 0,

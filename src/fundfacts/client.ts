@@ -19,7 +19,7 @@ export class FundFactsError extends Error {
 export async function fetchFundFacts(
   api: HostAPI,
   isin: string,
-): Promise<FundFactsEnvelope> {
+): Promise<{ envelope: FundFactsEnvelope; rawJson: string }> {
   let response;
   try {
     response = await api.network.request({
@@ -63,5 +63,12 @@ export async function fetchFundFacts(
   if (!parsed || typeof parsed !== 'object') {
     throw new FundFactsError('provider', 'FundFacts returned an unexpected response.');
   }
-  return parsed as FundFactsEnvelope;
+  const envelope = parsed as FundFactsEnvelope;
+  if (!envelope.isin || envelope.isin !== isin) {
+    throw new FundFactsError('provider', 'FundFacts returned a mismatched ISIN.');
+  }
+  if (!envelope.data || typeof envelope.data !== 'object') {
+    throw new FundFactsError('provider', 'FundFacts returned no data object.');
+  }
+  return { envelope, rawJson: response.body };
 }

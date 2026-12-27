@@ -41,5 +41,6 @@ export interface InventoryAsset {
   sourceHint: 'activity';
   providerStatus: 'none' | 'cached' | 'fetched' | 'failed';
   lastFetchedAt: string | null;
+  cacheExpiresAt: string | null;
   lastAppliedAt: string | null;
 }

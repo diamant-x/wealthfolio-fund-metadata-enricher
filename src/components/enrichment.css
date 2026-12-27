@@ -53,6 +53,8 @@
   vertical-align: top;
 }
 .fund-enricher td small { display: block; color: #71717a; }
+.fe-cache-action { margin-top: 6px; min-height: 30px; padding: 4px 7px; }
+.fe-cache-action[aria-pressed="true"] { outline: 2px solid var(--ring, #52525b); }
 .fe-comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .fe-comparison > div { border: 1px solid var(--border, #e4e4e7); border-radius: 6px; padding: 12px; }
 .fe-comparison dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; }

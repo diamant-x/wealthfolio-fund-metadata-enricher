@@ -20,6 +20,11 @@ assets found in activity history, including fully closed positions.
 - Caches normalized successful responses by ISIN.
 - Supports explicit name replacement and Notes merge.
 - Reports provider and profile updates per asset.
+- Stores the exact FundFacts JSON in addon storage and a namespaced copy in
+  Wealthfolio asset `providerConfig`, so cached data remains available after
+  the addon is uninstalled and reinstalled.
+- Shows cache availability, last fetch time, and expiry for every fund.
+- Uses cached JSON by default and provides an explicit force-download action.
 
 ## Development
 
@@ -48,6 +53,16 @@ artifact ZIP.
 - Do not store the key in addon storage, logs, cache, Notes, or source.
 - Do not retry 401, 429, host approval, quota, or offline failures.
 - Never silently replace populated names or Notes.
+
+Wealthfolio addon-scoped storage is cleared on uninstall. The durable raw cache
+is therefore stored as:
+
+```text
+providerConfig.wealthfolioFundMetadataEnricher.fundFactsCache
+```
+
+Updates merge this namespace into the existing provider configuration and
+preserve the rest of the asset profile.
 
 ## Scope
 

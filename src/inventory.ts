@@ -5,7 +5,9 @@ import {
 } from './classification';
 import {
   deleteClassificationSnapshot,
+  getCachedRecordFromProfile,
   getClassificationSnapshot,
+  getRawCacheFromProfile,
   loadOrMigrateAssetEnrichmentMarker,
   setClassificationSnapshot,
 } from './cache';
@@ -102,6 +104,23 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
         : enrichmentMarker.isin !== isinResult.isin || appliedProfileChanged
           ? 'needs-review'
           : 'enriched';
+      const cachedRecord = profile
+        ? getCachedRecordFromProfile(profile, isinResult.isin ?? '')
+        : null;
+      let cacheExpiresAt: string | null = null;
+      if (cachedRecord && profile) {
+        try {
+          const rawCache = getRawCacheFromProfile(profile, isinResult.isin ?? '');
+          if (rawCache) {
+            const envelope = JSON.parse(rawCache.rawJson) as { expiresAt?: unknown };
+            cacheExpiresAt = typeof envelope.expiresAt === 'string'
+              ? envelope.expiresAt
+              : null;
+          }
+        } catch {
+          cacheExpiresAt = null;
+        }
+      }
 
       return {
         assetId,
@@ -125,8 +144,9 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
         enrichmentAppliedAt: enrichmentMarker?.appliedAt ?? null,
         enrichmentAppliedFields: enrichmentMarker?.appliedFields ?? [],
         sourceHint: 'activity',
-        providerStatus: 'none',
-        lastFetchedAt: null,
+        providerStatus: cachedRecord ? 'cached' : 'none',
+        lastFetchedAt: cachedRecord?.fetchedAt ?? null,
+        cacheExpiresAt,
         lastAppliedAt: enrichmentMarker?.appliedAt ?? null,
       };
     }),

@@ -2,16 +2,21 @@ import type { AddonContext } from '@wealthfolio/addon-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getCachedRecord,
+  markCachedRecordApplied,
+  persistAssetEnrichmentMarker,
+  persistRawCachedRecord,
   setAssetEnrichmentMarker,
-  setCachedRecord,
+  setRawCachedRecord,
 } from '../cache';
 import { fetchFundFacts, FundFactsError } from '../fundfacts/client';
 import { normalizeFundFacts } from '../fundfacts/normalize';
 import type { NormalizedFundFactsRecord } from '../fundfacts/types';
+import { mergeAssetProfileUpdate } from '../profile-update';
 import { buildInventory } from '../inventory';
 import {
   filterInventoryRows,
   isSelectableInventoryAsset,
+  shouldUseCachedFundFacts,
   sortInventoryRows,
   validateSelection,
 } from '../inventory-state';
@@ -24,6 +29,16 @@ const API_KEY_CONFIGURED_KEY = 'fundfacts-api-key-configured';
 
 interface Props {
   ctx: AddonContext;
+}
+
+function cacheFreshness(row: InventoryAsset): string {
+  if (!row.lastFetchedAt) return 'No cache';
+  if (row.providerStatus === 'fetched') return 'Fetched · cache not saved';
+  if (row.providerStatus === 'failed') return 'Fetch failed';
+  if (row.cacheExpiresAt && Date.parse(row.cacheExpiresAt) <= Date.now()) {
+    return 'Cached · stale';
+  }
+  return 'Cached · available';
 }
 
 export function EnrichmentPage({ ctx }: Props) {
@@ -45,6 +60,7 @@ export function EnrichmentPage({ ctx }: Props) {
   const [editingApiKey, setEditingApiKey] = useState(false);
   const apiKeySavedThisSession = useRef(false);
   const [results, setResults] = useState<string[]>([]);
+  const [forceRefresh, setForceRefresh] = useState<Set<string>>(new Set());
 
   async function reload() {
     setLoading(true);
@@ -53,12 +69,13 @@ export function EnrichmentPage({ ctx }: Props) {
       const inventory = await buildInventory(ctx.api);
       const hydrated = await Promise.all(inventory.map(async (row) => {
         if (!row.isin) return row;
-        const cached = await getCachedRecord(ctx.api, row.isin);
+        const cached = await getCachedRecord(ctx.api, row.isin, row.assetId);
         return cached
           ? {
               ...row,
               providerStatus: 'cached' as const,
               lastFetchedAt: cached.fetchedAt,
+              cacheExpiresAt: cached.expiresAt ?? null,
             }
           : row;
       }));
@@ -98,22 +115,52 @@ export function EnrichmentPage({ ctx }: Props) {
   );
 
   useEffect(() => {
+    const visibleIds = new Set(
+      filtered
+        .filter((row) => isSelectableInventoryAsset(row, includeEnriched))
+        .map((row) => row.assetId),
+    );
     setSelected((previous) => {
-      const visibleIds = new Set(
-        filtered
-          .filter((row) => isSelectableInventoryAsset(row, includeEnriched))
-          .map((row) => row.assetId),
-      );
       return new Set([...previous].filter((assetId) => visibleIds.has(assetId)));
     });
+    setForceRefresh((previous) =>
+      new Set([...previous].filter((assetId) => visibleIds.has(assetId))),
+    );
   }, [filtered, includeEnriched]);
 
   function toggle(asset: InventoryAsset) {
     if (!isSelectableInventoryAsset(asset, includeEnriched)) return;
     setSelected((previous) => {
       const next = new Set(previous);
-      if (next.has(asset.assetId)) next.delete(asset.assetId);
+      if (next.has(asset.assetId)) {
+        next.delete(asset.assetId);
+        setForceRefresh((refresh) => {
+          const nextRefresh = new Set(refresh);
+          nextRefresh.delete(asset.assetId);
+          return nextRefresh;
+        });
+      }
       else if (next.size < 5) next.add(asset.assetId);
+      return next;
+    });
+  }
+
+  function toggleForceRefresh(asset: InventoryAsset) {
+    if (!isSelectableInventoryAsset(asset, includeEnriched)) return;
+    const removing = forceRefresh.has(asset.assetId);
+    if (!removing && !selected.has(asset.assetId) && selected.size >= 5) {
+      setError('At most five assets may be selected for a forced download.');
+      return;
+    }
+    setForceRefresh((previous) => {
+      const next = new Set(previous);
+      if (removing) next.delete(asset.assetId);
+      else next.add(asset.assetId);
+      return next;
+    });
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (next.has(asset.assetId) || next.size < 5) next.add(asset.assetId);
       return next;
     });
   }
@@ -170,19 +217,64 @@ export function EnrichmentPage({ ctx }: Props) {
       for (const row of selectedRows) {
         if (stop || !row.isin) continue;
         try {
-          const cached = await getCachedRecord(ctx.api, row.isin);
+          const cached = shouldUseCachedFundFacts(
+            row,
+            forceRefresh.has(row.assetId),
+          )
+            ? await getCachedRecord(ctx.api, row.isin, row.assetId)
+            : null;
           if (cached) {
             nextRecords[row.assetId] = { ...cached, assetId: row.assetId };
             continue;
           }
 
-          const envelope = await fetchFundFacts(ctx.api, row.isin);
-          const normalized = normalizeFundFacts(envelope, row.assetId);
-          await setCachedRecord(ctx.api, normalized);
+          const fetchedAt = new Date().toISOString();
+          const { envelope, rawJson } = await fetchFundFacts(ctx.api, row.isin);
+          const normalized = normalizeFundFacts(envelope, row.assetId, fetchedAt);
+          const rawCache = {
+            schemaVersion: 2 as const,
+            provider: 'FundFacts' as const,
+            isin: row.isin,
+            sourceUrl: normalized.sourceUrl,
+            fetchedAt,
+            rawJson,
+            appliedAssetId: null,
+            appliedAt: null,
+            appliedFields: [],
+          };
+          let cacheSaved = false;
+          try {
+            await setRawCachedRecord(ctx.api, rawCache);
+            cacheSaved = true;
+          } catch {
+            ctx.api.logger.warn(
+              `FundFacts session cache for asset ${row.assetId} could not be saved.`,
+            );
+          }
+          try {
+            await persistRawCachedRecord(ctx.api, row.assetId, rawCache);
+            cacheSaved = true;
+          } catch {
+            setResults((current) => [
+              ...current,
+              `${row.name}: fetched, but durable provider-config cache could not be saved`,
+            ]);
+          }
+          if (!cacheSaved) {
+            setResults((current) => [
+              ...current,
+              `${row.name}: fetched for preview, but no cache copy could be saved`,
+            ]);
+          }
           nextRecords[row.assetId] = normalized;
           setRows((current) => current.map((item) =>
             item.assetId === row.assetId
-              ? { ...item, providerStatus: 'fetched', lastFetchedAt: normalized.fetchedAt }
+              ? {
+                  ...item,
+                  providerStatus: cacheSaved ? 'cached' : 'fetched',
+                  lastFetchedAt: normalized.fetchedAt,
+                  cacheExpiresAt: envelope.expiresAt ?? null,
+                }
               : item,
           ));
         } catch (caught) {
@@ -211,6 +303,11 @@ export function EnrichmentPage({ ctx }: Props) {
       setReplaceName(false);
       setMergeNotes(false);
       setBusy(false);
+      setForceRefresh((current) => {
+        const next = new Set(current);
+        selectedRows.forEach((row) => next.delete(row.assetId));
+        return next;
+      });
     }
   }
 
@@ -227,20 +324,20 @@ export function EnrichmentPage({ ctx }: Props) {
       const before = await ctx.api.assets.getProfile(previewAssetId);
       const originalName = before.name ?? null;
       const originalNotes = before.notes ?? null;
-      const payload: Parameters<typeof ctx.api.assets.updateProfile>[0] = { id: previewAssetId };
+      const changes: Partial<Parameters<typeof ctx.api.assets.updateProfile>[0]> = {};
 
       if (replaceName && !record.name) {
         setError('FundFacts did not provide a name to apply.');
         return;
       }
-      if (replaceName) payload.name = record.name ?? null;
+      if (replaceName) changes.name = record.name ?? null;
       if (mergeNotes) {
         const enrichedAt = new Date().toISOString();
         const generated = buildGeneratedNotes({
           objective: record.investmentObjective,
-          issuer: record.issuer,
+          issuer: record.manager ?? record.issuer,
           domicile: record.domicile,
-          profileCategory: record.profile?.category ?? null,
+          profileCategory: record.profile?.category ?? record.subAsset ?? record.assetClass ?? null,
           riskBand: record.profile?.riskBand ?? null,
           regionFocus: record.profile?.regionFocus ?? null,
           sectorTilt: record.profile?.sectorTilt ?? null,
@@ -249,10 +346,10 @@ export function EnrichmentPage({ ctx }: Props) {
           isin: record.isin,
           enrichedAt,
         });
-        payload.notes = mergeGeneratedNotes(originalNotes, generated);
+        changes.notes = mergeGeneratedNotes(originalNotes, generated);
       }
 
-      if (Object.keys(payload).length === 1) {
+      if (Object.keys(changes).length === 0) {
         setError('Choose at least one explicit profile change.');
         return;
       }
@@ -265,53 +362,69 @@ export function EnrichmentPage({ ctx }: Props) {
         return;
       }
 
+      const payload = mergeAssetProfileUpdate(before, changes);
       const updated = await ctx.api.assets.updateProfile(payload);
       const appliedAt = new Date().toISOString();
-      const appliedFields = Object.keys(payload).filter((field) => field !== 'id');
-      let markerSaved = false;
+      const appliedFields = Object.keys(changes);
+      const applicationMarker = {
+        schemaVersion: 1 as const,
+        assetId: previewAssetId,
+        isin: record.isin,
+        appliedAt,
+        appliedFields,
+        profileSnapshot: {
+          ...(replaceName ? { name: updated.name ?? null } : {}),
+          ...(mergeNotes ? { notes: updated.notes ?? null } : {}),
+        },
+      };
       try {
-        await setAssetEnrichmentMarker(ctx.api, {
-          schemaVersion: 1,
-          assetId: previewAssetId,
-          isin: record.isin,
-          appliedAt,
-          appliedFields,
-          profileSnapshot: {
-            ...(replaceName ? { name: updated.name ?? null } : {}),
-            ...(mergeNotes ? { notes: updated.notes ?? null } : {}),
-          },
-        });
-        markerSaved = true;
+        await setAssetEnrichmentMarker(ctx.api, applicationMarker);
       } catch {
-        try {
-          await setCachedRecord(ctx.api, {
-            ...record,
-            assetId: previewAssetId,
-            appliedAt,
-            appliedFields,
-          });
-          setResults((current) => [
-            ...current,
-            `${row.name}: profile updated and recovery marker saved`,
-          ]);
-        } catch {
-          setResults((current) => [
-            ...current,
-            `${row.name}: profile updated, but addon enrichment state could not be saved`,
-          ]);
-          setError('The profile changed, but its enrichment status could not be persisted.');
-          return;
-        }
+        ctx.api.logger.warn(
+          `Session FundFacts application marker for asset ${previewAssetId} could not be saved.`,
+        );
       }
       setResults((current) => [...current, `${row.name}: profile updated`]);
+      let durableStateSaved = false;
+      try {
+        await persistAssetEnrichmentMarker(ctx.api, applicationMarker);
+        durableStateSaved = true;
+      } catch {
+        ctx.api.logger.warn(
+          `Durable FundFacts application marker for asset ${previewAssetId} could not be saved.`,
+        );
+      }
+      let cacheApplicationSaved = false;
+      try {
+        cacheApplicationSaved = await markCachedRecordApplied(
+          ctx.api,
+          previewAssetId,
+          record.isin,
+          appliedAt,
+          appliedFields,
+        );
+        durableStateSaved = cacheApplicationSaved || durableStateSaved;
+        if (!cacheApplicationSaved && row.providerStatus !== 'cached') {
+          setResults((current) => [
+            ...current,
+            `${row.name}: profile updated, but cache application state was not saved`,
+          ]);
+        }
+      } catch {
+        ctx.api.logger.warn(
+          `FundFacts cache application metadata for asset ${previewAssetId} was not saved.`,
+        );
+      }
       setRows((current) => current.map((item) =>
         item.assetId === previewAssetId
           ? {
               ...item,
-              name: payload.name ?? item.name,
-              hasNotes: payload.notes ? payload.notes.trim().length > 0 : item.hasNotes,
+              name: changes.name ?? item.name,
+              hasNotes: changes.notes ? changes.notes.trim().length > 0 : item.hasNotes,
               notes: updated.notes ?? item.notes,
-              providerStatus: 'cached',
+              providerStatus: row.providerStatus === 'cached' || cacheApplicationSaved
+                ? 'cached'
+                : 'fetched',
               enrichmentState: 'enriched',
               enrichmentAppliedAt: appliedAt,
               enrichmentAppliedFields: appliedFields,
@@ -319,19 +432,8 @@ export function EnrichmentPage({ ctx }: Props) {
             }
           : item,
       ));
-      if (markerSaved) {
-        try {
-          await setCachedRecord(ctx.api, {
-            ...record,
-            assetId: previewAssetId,
-            appliedAt,
-            appliedFields,
-          });
-        } catch {
-          ctx.api.logger.warn(
-            `FundFacts cache application metadata for asset ${previewAssetId} was not saved.`,
-          );
-        }
+      if (!durableStateSaved) {
+        setError('The profile changed, but durable enrichment state could not be saved.');
       }
       const nextPreviewId = previewRows.find(
         (queuedRow) => queuedRow.assetId !== previewAssetId,
@@ -357,7 +459,11 @@ export function EnrichmentPage({ ctx }: Props) {
   const previewRow = previewAssetId ? rows.find((row) => row.assetId === previewAssetId) : null;
   const previewRows = rows.filter((row) => Boolean(records[row.assetId]));
   const cacheHits = selected.size > 0
-    ? rows.filter((row) => selected.has(row.assetId) && row.providerStatus === 'cached').length
+    ? rows.filter(
+        (row) =>
+          selected.has(row.assetId)
+          && shouldUseCachedFundFacts(row, forceRefresh.has(row.assetId)),
+      ).length
     : 0;
   const expectedRequests = selected.size - cacheHits;
 
@@ -551,9 +657,25 @@ export function EnrichmentPage({ ctx }: Props) {
                   <td>{row.currency || 'Unknown'}</td>
                   <td>{row.hasNotes ? 'Present' : 'Missing'}</td>
                   <td>{row.profileAvailable ? 'Present' : 'Missing'}</td>
-                  <td>{row.providerStatus}</td>
+                  <td>
+                    <strong>{cacheFreshness(row)}</strong>
+                    {row.providerStatus === 'cached' && (
+                      <button
+                        className="fe-cache-action"
+                        type="button"
+                        disabled={!isSelectableInventoryAsset(row, includeEnriched)}
+                        aria-pressed={forceRefresh.has(row.assetId)}
+                        onClick={() => toggleForceRefresh(row)}
+                      >
+                        {forceRefresh.has(row.assetId)
+                          ? 'Force download selected'
+                          : 'Force new download'}
+                      </button>
+                    )}
+                  </td>
                   <td>
                     <small>{row.lastFetchedAt ?? 'Never fetched'}</small>
+                    <small>{row.cacheExpiresAt ? `Expires ${row.cacheExpiresAt}` : ''}</small>
                     <small>{row.lastAppliedAt ?? 'Never applied'}</small>
                   </td>
                 </tr>
@@ -601,9 +723,25 @@ export function EnrichmentPage({ ctx }: Props) {
               <dl>
                 <dt>Name</dt><dd>{preview.name ?? 'Not provided'}</dd>
                 <dt>Investment objective</dt><dd>{preview.investmentObjective ?? 'Not provided'}</dd>
-                <dt>Issuer / domicile</dt><dd>{[preview.issuer, preview.domicile].filter(Boolean).join(' / ') || 'Not provided'}</dd>
+                <dt>Manager / domicile</dt><dd>{[
+                  preview.manager ?? preview.issuer,
+                  preview.domicile,
+                ].filter(Boolean).join(' / ') || 'Not provided'}</dd>
+                <dt>Fund currency / holdings</dt><dd>{[
+                  preview.fundCurrency,
+                  preview.holdingsCount === null || preview.holdingsCount === undefined
+                    ? null
+                    : `${preview.holdingsCount} holdings`,
+                ].filter(Boolean).join(' / ') || 'Not provided'}</dd>
+                <dt>Instrument</dt><dd>{[
+                  preview.securityType,
+                  preview.structure,
+                  preview.shareClass,
+                ].filter(Boolean).join(' / ') || 'Not provided'}</dd>
                 <dt>Profile</dt><dd>{[
                   preview.profile?.category,
+                  preview.subAsset,
+                  preview.assetClass,
                   preview.profile?.riskBand,
                   preview.profile?.regionFocus,
                   preview.profile?.sectorTilt,

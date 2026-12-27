@@ -26,7 +26,7 @@ export function buildGeneratedNotes(input: {
   riskBand: string | null;
   regionFocus: string | null;
   sectorTilt: string | null;
-  sfdrArticle: string | null;
+  sfdrArticle: string | number | null;
   dataAsOf: string | null;
   isin: string;
   enrichedAt: string;

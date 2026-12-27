@@ -4,7 +4,7 @@ import type {
   ProposedTag,
 } from './types';
 
-function weight(value: number | string | undefined): number | undefined {
+function weight(value: number | string | null | undefined): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
     const parsed = Number.parseFloat(value);
@@ -14,7 +14,7 @@ function weight(value: number | string | undefined): number | undefined {
 }
 
 function tags(
-  items: Array<{ label: string; weight?: number | string }> | undefined,
+  items: Array<{ label: string; weight?: number | string | null }> | undefined,
 ): ProposedTag[] {
   return (items ?? [])
     .filter((item) => item.label?.trim())
@@ -30,13 +30,15 @@ function tags(
 export function normalizeFundFacts(
   envelope: FundFactsEnvelope,
   assetId: string | null,
+  fetchedAt = new Date().toISOString(),
 ): NormalizedFundFactsRecord {
   const data = envelope.data;
   const profile = data?.profile ?? null;
-  const instrumentType = profile?.kind
+  const instrumentTypeLabel = data?.securityType ?? data?.structure ?? profile?.kind;
+  const instrumentType = instrumentTypeLabel
     ? [{
-        key: profile.kind.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        label: profile.kind.trim(),
+        key: instrumentTypeLabel.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        label: instrumentTypeLabel.trim(),
         source: 'fundfacts' as const,
         nativeWriteSupported: false as const,
       }]
@@ -48,12 +50,27 @@ export function normalizeFundFacts(
     assetId,
     provider: 'FundFacts',
     sourceUrl: `https://fundfactsapi.com/api/v1/funds/${envelope.isin}`,
-    fetchedAt: new Date().toISOString(),
+    fetchedAt,
+    demo: envelope.demo ?? false,
+    cached: envelope.cached ?? false,
+    generatedAt: envelope.generatedAt ?? data?.generatedAt ?? null,
+    keyFacts: data?.keyFacts ?? null,
     appliedAt: null,
+    expiresAt: envelope.expiresAt ?? null,
     dataAsOf: data?.dataAsOf || null,
     name: data?.name ?? envelope.name ?? null,
     issuer: data?.issuer ?? envelope.issuer ?? null,
+    manager: data?.keyFacts?.manager ?? null,
     domicile: data?.domicile ?? envelope.domicile ?? null,
+    structure: data?.structure ?? null,
+    securityType: data?.securityType ?? null,
+    shareClass: data?.shareClass ?? null,
+    replication: data?.replication ?? null,
+    assetClass: data?.keyFacts?.assetClass ?? null,
+    subAsset: data?.keyFacts?.subAsset ?? null,
+    benchmarkName: data?.benchmarkName ?? null,
+    fundCurrency: data?.keyFacts?.currency ?? null,
+    holdingsCount: data?.keyFacts?.holdings ?? null,
     investmentObjective: data?.investmentObjective ?? null,
     profile,
     riskRating: data?.riskRating ?? null,
@@ -67,7 +84,13 @@ export function normalizeFundFacts(
       asset_classes: tags(data?.assetAllocation),
       regions: tags([...(data?.region ?? []), ...(data?.geography ?? [])]),
       industries_gics: tags(data?.sector),
-      custom_groups: tags(profile?.category ? [{ label: profile.category }] : undefined),
+      custom_groups: tags(
+        profile?.category
+          ? [{ label: profile.category }]
+          : data?.keyFacts?.subAsset
+            ? [{ label: data.keyFacts.subAsset }]
+            : undefined,
+      ),
     },
     appliedFields: [],
   };
