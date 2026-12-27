@@ -24,6 +24,11 @@ npm run build
 npm run bundle
 ```
 
+The bundle command creates
+`wealthfolio-fund-metadata-enricher.zip`. The ZIP has `manifest.json`,
+`addon.js`, and `README.md` at its root, matching Wealthfolio addon installation
+requirements.
+
 ## Provider Security
 
 - Store the FundFacts API key with `ctx.api.secrets.set`.

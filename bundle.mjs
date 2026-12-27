@@ -1,9 +1,61 @@
-import { cp, mkdir, rm, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 
-const packageDir = new URL('dist/package/', import.meta.url);
-await rm(packageDir, { recursive: true, force: true });
-await mkdir(packageDir, { recursive: true });
-await cp(new URL('dist/addon.js', import.meta.url), new URL('dist/package/addon.js', import.meta.url));
-await cp(new URL('manifest.json', import.meta.url), new URL('dist/package/manifest.json', import.meta.url));
-await stat(new URL('dist/package/addon.js', import.meta.url));
-console.log('Bundle inputs ready in dist/package');
+const rawManifest = readFileSync('manifest.json');
+if (
+  rawManifest.length >= 3 &&
+  rawManifest[0] === 0xef &&
+  rawManifest[1] === 0xbb &&
+  rawManifest[2] === 0xbf
+) {
+  throw new Error('manifest.json must not have a UTF-8 BOM');
+}
+
+const manifest = JSON.parse(
+  new TextDecoder('utf-8', { fatal: true }).decode(rawManifest),
+);
+const packageJson = JSON.parse(readFileSync('package.json', 'utf8'));
+
+if (manifest.main !== 'addon.js') {
+  throw new Error('manifest.json "main" must be "addon.js"');
+}
+if (manifest.version !== packageJson.version) {
+  throw new Error('manifest.json and package.json versions must match');
+}
+if (!existsSync('dist/addon.js')) {
+  throw new Error('dist/addon.js is missing; run npm run build first');
+}
+
+writeFileSync(
+  'dist/manifest.json',
+  `${JSON.stringify(manifest, null, 2)}\n`,
+);
+copyFileSync('README.md', 'dist/README.md');
+rmSync('wealthfolio-fund-metadata-enricher.zip', { force: true });
+
+if (process.platform === 'win32') {
+  execFileSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      'Compress-Archive -Path dist\\manifest.json,dist\\addon.js,dist\\README.md -DestinationPath wealthfolio-fund-metadata-enricher.zip -Force',
+    ],
+    { stdio: 'inherit' },
+  );
+} else {
+  execFileSync(
+    'zip',
+    ['-j', '-q', '-FS', 'wealthfolio-fund-metadata-enricher.zip',
+      'dist/manifest.json', 'dist/addon.js', 'dist/README.md'],
+    { stdio: 'inherit' },
+  );
+}
+
+console.log('Created wealthfolio-fund-metadata-enricher.zip');

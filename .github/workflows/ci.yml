@@ -11,9 +11,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm test
       - run: npm run build
       - run: npm run bundle
+      - name: Check ZIP layout
+        run: |
+          entries="$(unzip -Z1 wealthfolio-fund-metadata-enricher.zip)"
+          echo "$entries"
+          echo "$entries" | grep -qx 'manifest.json'
+          echo "$entries" | grep -qx 'addon.js'
+          echo "$entries" | grep -qx 'README.md'
+      - name: Upload installable addon artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wealthfolio-fund-metadata-enricher-addon-${{ github.sha }}
+          path: wealthfolio-fund-metadata-enricher.zip
+          if-no-files-found: error
+          retention-days: 30
