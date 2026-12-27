@@ -8,6 +8,72 @@ Capital share class `IE00B52VLZ70`.
 
 ## Recommended evaluation priority
 
+## EODHD assessment
+
+EODHD should be considered an optional supplementary or fallback provider, not
+a replacement for FundFacts.
+
+### Why it is useful
+
+- Search accepts an ISIN and returns matching listings with code, exchange,
+  name, type, currency and sometimes ISIN.
+- ETFs and US mutual funds have documented fundamentals data.
+- It can provide identity, listing, profile, expense data, holdings and asset,
+  sector or regional allocations for some instruments.
+- Paid plans provide materially higher request allowances than FundFacts.
+
+### Why it is not parity
+
+- A search plus fundamentals lookup costs 11 API calls.
+- The exact Polar Capital share class `IE00B52VLZ70` has not been verified.
+- EODHD publicly exposes a different Global Insurance share class, but that does
+  not prove coverage of the requested ISIN.
+- Its documentation describes mutual-fund fundamentals coverage primarily for
+  US mutual funds. European `EUFUND` quote pages do not prove fundamentals
+  coverage.
+- The reviewed documentation does not establish:
+  - SRI/SRRI,
+  - SFDR Article,
+  - regulatory issuer-document links,
+  - share-class domicile as a separate reliable field,
+  - per-allocation FundFacts-style `dataAsOf`,
+  - complete PRIIPs/KID cost lines.
+- EODHD’s logo marketplace is a company-logo API and is not verified for funds
+  or managers.
+
+### Request economics
+
+- ISIN search: 1 call.
+- Fundamentals: 10 calls.
+- Combined lookup: 11 calls before retries.
+- Personal-use pricing is not equivalent to commercial distribution rights.
+
+### Suggested implementation approach
+
+Use FundFacts first for European funds. Add EODHD only behind a separate provider
+adapter and invoke it as a fallback when FundFacts returns no coverage. Before
+doing so, validate a licensed sample response for:
+
+- `IE00B52VLZ70`
+- one ETF
+- one US mutual fund
+- one other European UCITS fund
+
+Map only fields EODHD actually returns and retain provider provenance per field.
+Do not label EODHD volatility or generic expense ratio as SRI/SRRI or KID cost
+data. Confirm commercial caching, display, attribution and redistribution rights
+in writing.
+
+Sources:
+
+- https://eodhd.com/financial-apis/api-limits
+- https://eodhd.com/financial-apis/search-api-for-stocks-etfs-mutual-funds
+- https://eodhd.com/financial-apis/stock-etfs-fundamental-data-feeds
+- https://eodhd.com/pricing
+- https://eodhd.com/financial-apis/terms-conditions
+- https://eodhd.com/help/commercial
+- https://eodhd.com/marketplace/unicornbay/logo/docs
+
 ### 1. Morningstar Direct / Investment Details
 
 - Most directly promising documented option.
