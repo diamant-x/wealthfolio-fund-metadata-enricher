@@ -17,7 +17,7 @@ export function isValidIsin(value: unknown): value is string {
   for (let index = 0; index < digits.length; index += 1) {
     const digitChar = digits[index];
     let digit = Number(digitChar);
-    if (index % 2 === 1) {
+    if ((digits.length - index) % 2 === 0) {
       digit *= 2;
       if (digit > 9) digit -= 9;
     }

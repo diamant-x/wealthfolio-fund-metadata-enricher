@@ -10,6 +10,14 @@ describe('ISIN helpers', () => {
     expect(isValidIsin('IE00B4L5Y983')).toBe(true);
   });
 
+  it.each([
+    'LU0823414635',
+    'IE00B52VLZ70',
+    'IE00B4ZJ4188',
+  ])('accepts valid ISIN %s regardless of expanded digit length', (isin) => {
+    expect(isValidIsin(isin)).toBe(true);
+  });
+
   it('rejects an invalid checksum', () => {
     expect(isValidIsin('IE00B4L5Y984')).toBe(false);
   });
