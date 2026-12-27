@@ -29,6 +29,12 @@ The bundle command creates
 `addon.js`, and `README.md` at its root, matching Wealthfolio addon installation
 requirements.
 
+Use the asset named `wealthfolio-fund-metadata-enricher.zip` from the
+[latest GitHub Release](https://github.com/diamant-x/wealthfolio-fund-metadata-enricher/releases).
+Do not download or upload the outer ZIP produced by GitHub Actions. GitHub
+Actions artifacts are build diagnostics and are always wrapped in an additional
+artifact ZIP.
+
 ## Provider Security
 
 - Store the FundFacts API key with `ctx.api.secrets.set`.

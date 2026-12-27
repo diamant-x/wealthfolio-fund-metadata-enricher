@@ -24,10 +24,13 @@ jobs:
           echo "$entries" | grep -qx 'manifest.json'
           echo "$entries" | grep -qx 'addon.js'
           echo "$entries" | grep -qx 'README.md'
-      - name: Upload installable addon artifact
+      - name: Upload build diagnostics
         uses: actions/upload-artifact@v4
         with:
-          name: wealthfolio-fund-metadata-enricher-addon-${{ github.sha }}
-          path: wealthfolio-fund-metadata-enricher.zip
+          name: wealthfolio-fund-metadata-enricher-build-${{ github.sha }}
+          path: |
+            dist/addon.js
+            dist/manifest.json
+            dist/README.md
           if-no-files-found: error
           retention-days: 30

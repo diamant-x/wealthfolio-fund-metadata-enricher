@@ -18,6 +18,9 @@ Before implementation or any release change:
    Actions artifact directory.
 5. Use a tagged GitHub Release asset for direct distribution; an
    `actions/upload-artifact` wrapper is not the addon ZIP delivered to users.
+   GitHub Actions downloads always add an outer artifact ZIP. CI may upload
+   `dist/manifest.json`, `dist/addon.js`, and `dist/README.md` as build
+   diagnostics, but never present that wrapper as an installable addon.
 6. Verify the package before committing or tagging by opening the exact ZIP and
    checking:
    - `manifest.json` exists at the archive root.
