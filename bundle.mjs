@@ -32,6 +32,13 @@ if (!existsSync('dist/addon.js')) {
   throw new Error('dist/addon.js is missing; run npm run build first');
 }
 
+const addonSource = readFileSync('dist/addon.js', 'utf8');
+if (addonSource.includes('process.env') || addonSource.includes('process is not defined')) {
+  throw new Error(
+    'dist/addon.js contains process references; React and host dependencies must be externalized',
+  );
+}
+
 writeFileSync(
   'dist/manifest.json',
   `${JSON.stringify(manifest, null, 2)}\n`,

@@ -17,6 +17,12 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run bundle
+      - name: Check bundle has no Node process references
+        run: |
+          if grep -n 'process\\.env\\|process is not defined' dist/addon.js; then
+            echo "Production addon bundle contains Node process references"
+            exit 1
+          fi
       - name: Check ZIP layout
         run: |
           entries="$(unzip -Z1 wealthfolio-fund-metadata-enricher.zip)"
