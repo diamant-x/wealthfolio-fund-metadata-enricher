@@ -6,6 +6,7 @@ import {
 import {
   deleteClassificationSnapshot,
   getCachedRecordFromProfile,
+  getEodhdCacheFromProfile,
   getClassificationSnapshot,
   getRawCacheFromProfile,
   loadOrMigrateAssetEnrichmentMarker,
@@ -107,6 +108,14 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
       const cachedRecord = profile
         ? getCachedRecordFromProfile(profile, isinResult.isin ?? '')
         : null;
+      const eodhdCached = profile && isinResult.isin
+        ? getEodhdCacheFromProfile(profile, isinResult.isin)
+        : null;
+      const newestCache = cachedRecord && eodhdCached
+        ? Date.parse(cachedRecord.fetchedAt) >= Date.parse(eodhdCached.fetchedAt)
+          ? cachedRecord
+          : null
+        : cachedRecord ?? null;
       let cacheExpiresAt: string | null = null;
       if (cachedRecord && profile) {
         try {
@@ -144,9 +153,10 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
         enrichmentAppliedAt: enrichmentMarker?.appliedAt ?? null,
         enrichmentAppliedFields: enrichmentMarker?.appliedFields ?? [],
         sourceHint: 'activity',
-        providerStatus: cachedRecord ? 'cached' : 'none',
-        lastFetchedAt: cachedRecord?.fetchedAt ?? null,
-        cacheExpiresAt,
+        providerStatus: cachedRecord || eodhdCached ? 'cached' : 'none',
+        cacheProvider: newestCache ? 'FundFacts' : eodhdCached ? 'EODHD' : null,
+        lastFetchedAt: newestCache?.fetchedAt ?? eodhdCached?.fetchedAt ?? null,
+        cacheExpiresAt: newestCache ? cacheExpiresAt : null,
         lastAppliedAt: enrichmentMarker?.appliedAt ?? null,
       };
     }),

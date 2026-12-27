@@ -9,10 +9,16 @@ import type {
   AssetEnrichmentMarker,
   NativeClassificationSnapshot,
 } from './types';
+import { normalizeEodhd } from './providers/eodhd/normalize';
+import type {
+  EodhdFundamentals,
+  RawEodhdCacheRecord,
+} from './providers/eodhd/types';
 
 const DURABLE_CACHE_NAMESPACE = 'wealthfolioFundMetadataEnricher';
 const DURABLE_CACHE_KEY = 'fundFactsCache';
 const DURABLE_APPLICATION_KEY = 'fundFactsApplication';
+const DURABLE_EODHD_CACHE_KEY = 'eodhdCache';
 
 function key(isin: string): string {
   return `fundfacts-cache:${isin}`;
@@ -156,6 +162,102 @@ export async function setRawCachedRecord(
   record: RawFundFactsCacheRecord,
 ): Promise<void> {
   await api.storage.set(key(record.isin), JSON.stringify(record));
+}
+
+function eodhdLocalKey(isin: string): string {
+  return `eodhd-cache:${isin}`;
+}
+
+function parseEodhdCache(
+  raw: string | null,
+  expectedIsin?: string,
+): RawEodhdCacheRecord | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as RawEodhdCacheRecord;
+    return parsed.schemaVersion === 1
+      && parsed.provider === 'EODHD'
+      && (!expectedIsin || parsed.isin === expectedIsin)
+      && Boolean(parsed.fundamentalsRawJson)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setEodhdCachedRecord(
+  api: HostAPI,
+  record: RawEodhdCacheRecord,
+): Promise<void> {
+  await api.storage.set(eodhdLocalKey(record.isin), JSON.stringify(record));
+}
+
+export function getEodhdCacheFromProfile(
+  profile: Asset,
+  isin: string,
+): RawEodhdCacheRecord | null {
+  const candidate = durableNamespace(profile)[DURABLE_EODHD_CACHE_KEY];
+  if (!candidate || typeof candidate !== 'object') return null;
+  const parsed = candidate as RawEodhdCacheRecord;
+  return parsed.schemaVersion === 1
+    && parsed.provider === 'EODHD'
+    && parsed.isin === isin
+    ? parsed
+    : null;
+}
+
+export async function getEodhdCachedRecord(
+  api: HostAPI,
+  isin: string,
+  assetId?: string,
+): Promise<NormalizedFundFactsRecord | null> {
+  const local = parseEodhdCache(
+    await api.storage.get(eodhdLocalKey(isin)),
+    isin,
+  );
+  let durable: RawEodhdCacheRecord | null = null;
+  if (assetId) {
+    try {
+      durable = getEodhdCacheFromProfile(
+        await api.assets.getProfile(assetId),
+        isin,
+      );
+    } catch {
+      durable = null;
+    }
+  }
+  const selected = local && durable
+    ? Date.parse(local.fetchedAt) > Date.parse(durable.fetchedAt) ? local : durable
+    : local ?? durable;
+  if (!selected) return null;
+  try {
+    const fundamentals = JSON.parse(
+      selected.fundamentalsRawJson,
+    ) as EodhdFundamentals;
+    return normalizeEodhd(fundamentals, selected, assetId ?? null);
+  } catch {
+    return null;
+  }
+}
+
+export async function persistEodhdCachedRecord(
+  api: HostAPI,
+  assetId: string,
+  record: RawEodhdCacheRecord,
+): Promise<void> {
+  const profile = await api.assets.getProfile(assetId);
+  await api.assets.updateProfile(
+    mergeAssetProfileUpdate(profile, {
+      providerConfig: {
+        ...(profile.providerConfig ?? {}),
+        [DURABLE_CACHE_NAMESPACE]: {
+          ...durableNamespace(profile),
+          [DURABLE_EODHD_CACHE_KEY]: record,
+        },
+      },
+    }),
+  );
 }
 
 export async function persistRawCachedRecord(

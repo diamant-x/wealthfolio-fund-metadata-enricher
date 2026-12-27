@@ -1,7 +1,7 @@
 {
   "id": "wealthfolio-fund-metadata-enricher",
   "name": "Fund Metadata Enricher",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Review and apply FundFacts metadata to Wealthfolio assets without changing importers.",
   "license": "MIT",
   "main": "addon.js",
@@ -9,7 +9,7 @@
   "minWealthfolioVersion": "3.14.0",
   "keywords": ["wealthfolio", "funds", "fundfacts", "metadata"],
   "network": {
-    "allowedHosts": ["fundfactsapi.com"]
+    "allowedHosts": ["fundfactsapi.com", "eodhd.com"]
   },
   "permissions": [
     {
@@ -34,8 +34,8 @@
     },
     {
       "category": "secrets",
-      "functions": ["set", "use"],
-      "purpose": "Store and inject the user's FundFacts API key without exposing it in addon code."
+      "functions": ["set", "get", "use"],
+      "purpose": "Store FundFacts and EODHD keys; inject FundFacts as bearer auth and use the EODHD query token only inside request construction."
     }
   ],
   "contributes": {

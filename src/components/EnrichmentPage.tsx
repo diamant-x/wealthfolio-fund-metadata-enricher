@@ -2,16 +2,21 @@ import type { AddonContext } from '@wealthfolio/addon-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getCachedRecord,
+  getEodhdCachedRecord,
   markCachedRecordApplied,
   persistAssetEnrichmentMarker,
   persistRawCachedRecord,
+  persistEodhdCachedRecord,
   setAssetEnrichmentMarker,
+  setEodhdCachedRecord,
   setRawCachedRecord,
 } from '../cache';
-import { fetchFundFacts, FundFactsError } from '../fundfacts/client';
-import { normalizeFundFacts } from '../fundfacts/normalize';
+import { FundFactsError } from '../fundfacts/client';
 import type { NormalizedFundFactsRecord } from '../fundfacts/types';
 import { mergeAssetProfileUpdate } from '../profile-update';
+import { EodhdError } from '../providers/eodhd/client';
+import { fetchFundMetadataWithFallback } from '../providers/fallback';
+import type { ProviderFetchResult } from '../providers/fallback';
 import { buildInventory } from '../inventory';
 import {
   filterInventoryRows,
@@ -26,9 +31,27 @@ import type { InventoryAsset } from '../types';
 import styles from './enrichment.css?inline';
 
 const API_KEY_CONFIGURED_KEY = 'fundfacts-api-key-configured';
+const EODHD_KEY_CONFIGURED_KEY = 'eodhd-api-key-configured';
 
 interface Props {
   ctx: AddonContext;
+}
+
+async function newestCachedRecord(
+  api: AddonContext['api'],
+  isin: string,
+  assetId: string,
+): Promise<NormalizedFundFactsRecord | null> {
+  const [fundFacts, eodhd] = await Promise.all([
+    getCachedRecord(api, isin, assetId),
+    getEodhdCachedRecord(api, isin, assetId),
+  ]);
+  if (fundFacts && eodhd) {
+    return Date.parse(fundFacts.fetchedAt) >= Date.parse(eodhd.fetchedAt)
+      ? fundFacts
+      : eodhd;
+  }
+  return fundFacts ?? eodhd;
 }
 
 function cacheFreshness(row: InventoryAsset): string {
@@ -55,9 +78,12 @@ export function EnrichmentPage({ ctx }: Props) {
   const [replaceName, setReplaceName] = useState(false);
   const [mergeNotes, setMergeNotes] = useState(false);
   const [apiKey, setApiKey] = useState('');
+  const [eodhdApiKey, setEodhdApiKey] = useState('');
   const [apiKeyConfiguredAt, setApiKeyConfiguredAt] = useState<string | null>(null);
   const [apiKeyStatusLoading, setApiKeyStatusLoading] = useState(true);
   const [editingApiKey, setEditingApiKey] = useState(false);
+  const [editingEodhdApiKey, setEditingEodhdApiKey] = useState(false);
+  const [eodhdKeyConfiguredAt, setEodhdKeyConfiguredAt] = useState<string | null>(null);
   const apiKeySavedThisSession = useRef(false);
   const [results, setResults] = useState<string[]>([]);
   const [forceRefresh, setForceRefresh] = useState<Set<string>>(new Set());
@@ -69,13 +95,20 @@ export function EnrichmentPage({ ctx }: Props) {
       const inventory = await buildInventory(ctx.api);
       const hydrated = await Promise.all(inventory.map(async (row) => {
         if (!row.isin) return row;
-        const cached = await getCachedRecord(ctx.api, row.isin, row.assetId);
-        return cached
+        const fundFacts = await getCachedRecord(ctx.api, row.isin, row.assetId);
+        const eodhd = await getEodhdCachedRecord(ctx.api, row.isin, row.assetId);
+        const selected = fundFacts && eodhd
+          ? Date.parse(fundFacts.fetchedAt) >= Date.parse(eodhd.fetchedAt)
+            ? fundFacts
+            : eodhd
+          : fundFacts ?? eodhd;
+        return selected
           ? {
               ...row,
               providerStatus: 'cached' as const,
-              lastFetchedAt: cached.fetchedAt,
-              cacheExpiresAt: cached.expiresAt ?? null,
+              cacheProvider: selected.provider,
+              lastFetchedAt: selected.fetchedAt,
+              cacheExpiresAt: selected.expiresAt ?? null,
             }
           : row;
       }));
@@ -104,6 +137,15 @@ export function EnrichmentPage({ ctx }: Props) {
       })
       .finally(() => {
         setApiKeyStatusLoading(false);
+      });
+    void ctx.api.storage.get(EODHD_KEY_CONFIGURED_KEY)
+      .then((value) => setEodhdKeyConfiguredAt(
+        value && value !== 'false'
+          ? value === 'true' ? 'Configured' : value
+          : null,
+      ))
+      .catch(() => {
+        ctx.api.logger.warn('Could not read the EODHD API key status.');
       });
   }, []);
 
@@ -171,6 +213,7 @@ export function EnrichmentPage({ ctx }: Props) {
       setError('Enter a FundFacts API key.');
       return;
     }
+
     try {
       await ctx.api.secrets.set('fundfacts-api-key', apiKey.trim());
       apiKeySavedThisSession.current = true;
@@ -187,6 +230,29 @@ export function EnrichmentPage({ ctx }: Props) {
       ctx.api.toast.success('FundFacts API key saved securely.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save the API key.');
+    }
+  }
+
+  async function saveEodhdApiKey() {
+    setError(null);
+    if (!eodhdApiKey.trim()) {
+      setError('Enter an EODHD API key.');
+      return;
+    }
+    try {
+      await ctx.api.secrets.set('eodhd-api-key', eodhdApiKey.trim());
+      const configuredAt = new Date().toISOString();
+      setEodhdApiKey('');
+      setEodhdKeyConfiguredAt(configuredAt);
+      setEditingEodhdApiKey(false);
+      try {
+        await ctx.api.storage.set(EODHD_KEY_CONFIGURED_KEY, configuredAt);
+      } catch {
+        ctx.api.logger.warn('EODHD API key saved, but its status flag was not persisted.');
+      }
+      ctx.api.toast.success('EODHD API key saved securely.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save the EODHD API key.');
     }
   }
 
@@ -211,17 +277,66 @@ export function EnrichmentPage({ ctx }: Props) {
     setError(null);
     setResults([]);
     const nextRecords: Record<string, NormalizedFundFactsRecord> = {};
+    const batchResults = new Map<string, ProviderFetchResult>();
+    const batchFailures = new Map<string, unknown>();
     let stop = false;
 
     try {
       for (const row of selectedRows) {
         if (stop || !row.isin) continue;
         try {
+          const batchFailure = batchFailures.get(row.isin);
+          if (batchFailure) throw batchFailure;
+          const batchResult = batchResults.get(row.isin);
+          if (batchResult) {
+            nextRecords[row.assetId] = {
+              ...batchResult.record,
+              assetId: row.assetId,
+            };
+            try {
+              if (batchResult.fundFactsRawJson) {
+                await persistRawCachedRecord(ctx.api, row.assetId, {
+                  schemaVersion: 2,
+                  provider: 'FundFacts',
+                  isin: row.isin,
+                  sourceUrl: batchResult.record.sourceUrl,
+                  fetchedAt: batchResult.record.fetchedAt,
+                  rawJson: batchResult.fundFactsRawJson,
+                  appliedAssetId: null,
+                  appliedAt: null,
+                  appliedFields: [],
+                });
+              }
+              if (batchResult.eodhdCache) {
+                await persistEodhdCachedRecord(
+                  ctx.api,
+                  row.assetId,
+                  batchResult.eodhdCache,
+                );
+              }
+              setRows((current) => current.map((item) =>
+                item.assetId === row.assetId
+                  ? {
+                      ...item,
+                      providerStatus: 'cached',
+                      cacheProvider: batchResult.record.provider,
+                      lastFetchedAt: batchResult.record.fetchedAt,
+                      cacheExpiresAt: batchResult.record.expiresAt ?? null,
+                    }
+                  : item,
+              ));
+            } catch {
+              ctx.api.logger.warn(
+                `Durable cache for duplicate ISIN asset ${row.assetId} could not be saved.`,
+              );
+            }
+            continue;
+          }
           const cached = shouldUseCachedFundFacts(
             row,
             forceRefresh.has(row.assetId),
           )
-            ? await getCachedRecord(ctx.api, row.isin, row.assetId)
+            ? await newestCachedRecord(ctx.api, row.isin, row.assetId)
             : null;
           if (cached) {
             nextRecords[row.assetId] = { ...cached, assetId: row.assetId };
@@ -229,22 +344,36 @@ export function EnrichmentPage({ ctx }: Props) {
           }
 
           const fetchedAt = new Date().toISOString();
-          const { envelope, rawJson } = await fetchFundFacts(ctx.api, row.isin);
-          const normalized = normalizeFundFacts(envelope, row.assetId, fetchedAt);
-          const rawCache = {
+          const fetched = await fetchFundMetadataWithFallback(
+            ctx.api,
+            row.isin,
+            row.assetId,
+            fetchedAt,
+          );
+          batchResults.set(row.isin, fetched);
+          const normalized = fetched.record;
+          const eodhdCache = fetched.eodhdCache;
+          if (fetched.fallbackReason) {
+            setResults((current) => [
+              ...current,
+              `${row.name}: ${fetched.fallbackReason}; used EODHD fallback`,
+            ]);
+          }
+          const rawCache = normalized.provider === 'FundFacts' && fetched.fundFactsRawJson ? {
             schemaVersion: 2 as const,
             provider: 'FundFacts' as const,
             isin: row.isin,
             sourceUrl: normalized.sourceUrl,
             fetchedAt,
-            rawJson,
+            rawJson: fetched.fundFactsRawJson,
             appliedAssetId: null,
             appliedAt: null,
             appliedFields: [],
-          };
+          } : null;
           let cacheSaved = false;
           try {
-            await setRawCachedRecord(ctx.api, rawCache);
+            if (rawCache) await setRawCachedRecord(ctx.api, rawCache);
+            if (eodhdCache) await setEodhdCachedRecord(ctx.api, eodhdCache);
             cacheSaved = true;
           } catch {
             ctx.api.logger.warn(
@@ -252,7 +381,8 @@ export function EnrichmentPage({ ctx }: Props) {
             );
           }
           try {
-            await persistRawCachedRecord(ctx.api, row.assetId, rawCache);
+            if (rawCache) await persistRawCachedRecord(ctx.api, row.assetId, rawCache);
+            if (eodhdCache) await persistEodhdCachedRecord(ctx.api, row.assetId, eodhdCache);
             cacheSaved = true;
           } catch {
             setResults((current) => [
@@ -272,12 +402,14 @@ export function EnrichmentPage({ ctx }: Props) {
               ? {
                   ...item,
                   providerStatus: cacheSaved ? 'cached' : 'fetched',
+                  cacheProvider: normalized.provider,
                   lastFetchedAt: normalized.fetchedAt,
-                  cacheExpiresAt: envelope.expiresAt ?? null,
+                  cacheExpiresAt: normalized.expiresAt ?? null,
                 }
               : item,
           ));
         } catch (caught) {
+          if (row.isin) batchFailures.set(row.isin, caught);
           setRows((current) => current.map((item) =>
             item.assetId === row.assetId ? { ...item, providerStatus: 'failed' } : item,
           ));
@@ -292,6 +424,15 @@ export function EnrichmentPage({ ctx }: Props) {
             if (['unauthorized', 'quota', 'host_not_approved', 'offline'].includes(caught.code)) {
               stop = true;
             }
+          } else if (caught instanceof EodhdError) {
+            if (caught.code === 'unauthorized') setError('EODHD rejected or lacks an API key.');
+            else if (caught.code === 'quota') setError('EODHD rate limit reached.');
+            else if (caught.code === 'host_not_approved') setError('Approve eodhd.com in addon network settings.');
+            else if (caught.code === 'not_found') setResults((current) => [...current, `${row.name}: no EODHD fallback coverage`]);
+            else if (caught.code === 'ambiguous') setResults((current) => [...current, `${row.name}: ${caught.message}`]);
+            else if (caught.code === 'offline') setError('EODHD could not be reached.');
+            else setResults((current) => [...current, `${row.name}: ${caught.message}`]);
+            if (['unauthorized', 'quota', 'offline', 'host_not_approved'].includes(caught.code)) stop = true;
           } else {
             setResults((current) => [...current, `${row.name}: provider cache or request failed`]);
           }
@@ -335,7 +476,8 @@ export function EnrichmentPage({ ctx }: Props) {
         const enrichedAt = new Date().toISOString();
         const generated = buildGeneratedNotes({
           objective: record.investmentObjective,
-          issuer: record.manager ?? record.issuer,
+          issuer: record.issuer,
+          manager: record.manager ?? null,
           domicile: record.domicile,
           profileCategory: record.profile?.category ?? record.subAsset ?? record.assetClass ?? null,
           riskBand: record.profile?.riskBand ?? null,
@@ -345,6 +487,8 @@ export function EnrichmentPage({ ctx }: Props) {
           dataAsOf: record.dataAsOf,
           isin: record.isin,
           enrichedAt,
+          provider: record.provider,
+          proposedTags: record.proposedTags,
         });
         changes.notes = mergeGeneratedNotes(originalNotes, generated);
       }
@@ -396,14 +540,17 @@ export function EnrichmentPage({ ctx }: Props) {
       }
       let cacheApplicationSaved = false;
       try {
-        cacheApplicationSaved = await markCachedRecordApplied(
-          ctx.api,
-          previewAssetId,
-          record.isin,
-          appliedAt,
-          appliedFields,
-        );
-        durableStateSaved = cacheApplicationSaved || durableStateSaved;
+        if (record.provider === 'FundFacts') {
+          cacheApplicationSaved = await markCachedRecordApplied(
+            ctx.api,
+            previewAssetId,
+            record.isin,
+            appliedAt,
+            appliedFields,
+          );
+        } else {
+          cacheApplicationSaved = row.providerStatus === 'cached';
+        }
         if (!cacheApplicationSaved && row.providerStatus !== 'cached') {
           setResults((current) => [
             ...current,
@@ -458,14 +605,20 @@ export function EnrichmentPage({ ctx }: Props) {
   const preview = previewAssetId ? records[previewAssetId] : null;
   const previewRow = previewAssetId ? rows.find((row) => row.assetId === previewAssetId) : null;
   const previewRows = rows.filter((row) => Boolean(records[row.assetId]));
-  const cacheHits = selected.size > 0
-    ? rows.filter(
-        (row) =>
-          selected.has(row.assetId)
-          && shouldUseCachedFundFacts(row, forceRefresh.has(row.assetId)),
-      ).length
-    : 0;
-  const expectedRequests = selected.size - cacheHits;
+  const expectedCallCost = selectedRowsWithCacheState();
+
+  function selectedRowsWithCacheState(): string {
+    const uncached = new Set(
+      rows.filter(
+        (row) => selected.has(row.assetId)
+          && !shouldUseCachedFundFacts(row, forceRefresh.has(row.assetId)),
+      ).map((row) => row.isin)
+        .filter((isin): isin is string => Boolean(isin)),
+    ).size;
+    return uncached === 0
+      ? '0 (cache only)'
+      : `${uncached} FundFacts + up to ${uncached * 11} EODHD fallback calls`;
+  }
 
   return (
     <div className="fund-enricher" style={{ padding: 24 }}>
@@ -541,6 +694,55 @@ export function EnrichmentPage({ ctx }: Props) {
             confirm secure configuration.
           </small>
         )}
+        <div className="fe-provider-key">
+          <div className="fe-settings-heading">
+            <div>
+              <h3>EODHD fallback API key</h3>
+              <span className={
+                eodhdKeyConfiguredAt
+                  ? 'fe-key-status fe-key-status--configured'
+                  : 'fe-key-status fe-key-status--unconfirmed'
+              }>
+                {eodhdKeyConfiguredAt
+                  ? 'Configured securely for fallback'
+                  : 'Not confirmed'}
+              </span>
+            </div>
+            {!editingEodhdApiKey && (
+              <button
+                type="button"
+                onClick={() => setEditingEodhdApiKey(true)}
+                disabled={busy}
+              >
+                {eodhdKeyConfiguredAt ? 'Replace EODHD key' : 'Add EODHD key'}
+              </button>
+            )}
+          </div>
+          {editingEodhdApiKey && (
+            <div className="fe-key-row">
+              <input
+                type="password"
+                autoComplete="off"
+                value={eodhdApiKey}
+                onChange={(event) => setEodhdApiKey(event.target.value)}
+                placeholder="Enter EODHD API key"
+              />
+              <button type="button" onClick={() => void saveEodhdApiKey()} disabled={busy}>
+                Save securely
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEodhdApiKey('');
+                  setEditingEodhdApiKey(false);
+                }}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
       </section>
 
       {error && <div className="fe-error" role="alert">{error}</div>}
@@ -591,7 +793,7 @@ export function EnrichmentPage({ ctx }: Props) {
         </label>
         <div>
           <strong>{selected.size} of 5 selected</strong>
-          <span>Expected provider requests: {expectedRequests}</span>
+          <span>Expected provider requests: {expectedCallCost}</span>
           <button type="button" onClick={() => void fetchSelected()} disabled={busy || selected.size === 0}>
             Fetch / preview
           </button>
@@ -659,6 +861,7 @@ export function EnrichmentPage({ ctx }: Props) {
                   <td>{row.profileAvailable ? 'Present' : 'Missing'}</td>
                   <td>
                     <strong>{cacheFreshness(row)}</strong>
+                    <small>{row.cacheProvider ?? row.providerStatus}</small>
                     {row.providerStatus === 'cached' && (
                       <button
                         className="fe-cache-action"
@@ -719,8 +922,9 @@ export function EnrichmentPage({ ctx }: Props) {
               </dl>
             </div>
             <div>
-              <h3>FundFacts proposal</h3>
+              <h3>{preview.provider} proposal</h3>
               <dl>
+                <dt>Provider</dt><dd>{preview.provider}</dd>
                 <dt>Name</dt><dd>{preview.name ?? 'Not provided'}</dd>
                 <dt>Investment objective</dt><dd>{preview.investmentObjective ?? 'Not provided'}</dd>
                 <dt>Manager / domicile</dt><dd>{[
@@ -750,6 +954,42 @@ export function EnrichmentPage({ ctx }: Props) {
                 <dt>Data as of</dt><dd>{preview.dataAsOf ?? 'Unknown'}</dd>
               </dl>
             </div>
+          </div>
+
+          <div className="fe-taxonomy-preview">
+            <h3>Wealthfolio classification proposals (manual)</h3>
+            {([
+              ['Instrument Type', preview.proposedTags.instrument_type],
+              ['Risk Category', preview.proposedTags.risk_category ?? []],
+              ['Asset Classes', preview.proposedTags.asset_classes],
+              ['Industries (GICS)', preview.proposedTags.industries_gics],
+              ['Regions', preview.proposedTags.regions],
+            ] as const).map(([label, tags]) => (
+              <div key={label} className="fe-taxonomy-row">
+                <strong>{label}</strong>
+                {tags.length === 0 ? (
+                  <span>No proposal</span>
+                ) : (
+                  <ul>
+                    {tags.map((tag, index) => (
+                      <li key={`${tag.taxonomyId}-${tag.key}-${index}`}>
+                        {tag.label}
+                        {' '}
+                        <code>[{tag.key ?? 'unmapped'}]</code>
+                        {tag.weight == null ? '' : ` — ${tag.weight}%`}
+                        {tag.mappingStatus === 'unmapped'
+                          ? ` (raw: ${tag.rawLabel})`
+                          : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+            <small>
+              Proposals are generated for manual review in Wealthfolio; the host
+              addon API cannot write classifications yet.
+            </small>
           </div>
 
           <label className="fe-choice">

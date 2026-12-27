@@ -37,6 +37,7 @@ function row(
     enrichmentAppliedFields: [],
     sourceHint: 'activity',
     providerStatus: 'none',
+    cacheProvider: null,
     lastFetchedAt: null,
     cacheExpiresAt: null,
     lastAppliedAt: null,

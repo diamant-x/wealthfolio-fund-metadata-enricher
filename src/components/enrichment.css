@@ -14,9 +14,13 @@
 }
 .fe-preview-queue { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .fe-preview-queue button[aria-pressed="true"] { outline: 2px solid var(--ring, #52525b); }
+.fe-taxonomy-preview { margin: 16px 0; border: 1px solid var(--border, #e4e4e7); border-radius: 6px; padding: 12px; }
+.fe-taxonomy-row { display: grid; grid-template-columns: 180px 1fr; gap: 8px; padding: 6px 0; }
+.fe-taxonomy-row ul { margin: 0; padding-left: 18px; }
 .fe-key-row { display: flex; gap: 8px; }
 .fe-settings-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .fe-key-editor { margin-top: 12px; }
+.fe-provider-key { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border, #e4e4e7); }
 .fe-key-status { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 600; }
 .fe-key-status--configured { color: #15803d; }
 .fe-key-status--unconfirmed { color: #b45309; }

@@ -40,6 +40,7 @@ export interface InventoryAsset {
   enrichmentAppliedFields: string[];
   sourceHint: 'activity';
   providerStatus: 'none' | 'cached' | 'fetched' | 'failed';
+  cacheProvider: 'FundFacts' | 'EODHD' | null;
   lastFetchedAt: string | null;
   cacheExpiresAt: string | null;
   lastAppliedAt: string | null;

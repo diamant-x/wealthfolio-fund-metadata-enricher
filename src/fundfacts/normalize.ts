@@ -3,29 +3,13 @@ import type {
   NormalizedFundFactsRecord,
   ProposedTag,
 } from './types';
-
-function weight(value: number | string | null | undefined): number | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
-    const parsed = Number.parseFloat(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return undefined;
-}
-
-function tags(
-  items: Array<{ label: string; weight?: number | string | null }> | undefined,
-): ProposedTag[] {
-  return (items ?? [])
-    .filter((item) => item.label?.trim())
-    .map((item) => ({
-      key: item.label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-      label: item.label.trim(),
-      weight: weight(item.weight),
-      source: 'fundfacts' as const,
-      nativeWriteSupported: false as const,
-    }));
-}
+import {
+  mapAssetClasses,
+  mapIndustries,
+  mapInstrumentType,
+  mapRegions,
+  mapRiskCategory,
+} from '../taxonomy/map';
 
 export function normalizeFundFacts(
   envelope: FundFactsEnvelope,
@@ -35,14 +19,11 @@ export function normalizeFundFacts(
   const data = envelope.data;
   const profile = data?.profile ?? null;
   const instrumentTypeLabel = data?.securityType ?? data?.structure ?? profile?.kind;
-  const instrumentType = instrumentTypeLabel
-    ? [{
-        key: instrumentTypeLabel.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        label: instrumentTypeLabel.trim(),
-        source: 'fundfacts' as const,
-        nativeWriteSupported: false as const,
-      }]
-    : [];
+  const instrumentType = mapInstrumentType(instrumentTypeLabel);
+  const withProvider = (proposal: ProposedTag): ProposedTag => ({
+    ...proposal,
+    source: 'fundfacts',
+  });
 
   return {
     schemaVersion: 1,
@@ -80,17 +61,12 @@ export function normalizeFundFacts(
     geography: data?.geography ?? [],
     assetClasses: data?.assetAllocation ?? [],
     proposedTags: {
-      instrument_type: instrumentType,
-      asset_classes: tags(data?.assetAllocation),
-      regions: tags([...(data?.region ?? []), ...(data?.geography ?? [])]),
-      industries_gics: tags(data?.sector),
-      custom_groups: tags(
-        profile?.category
-          ? [{ label: profile.category }]
-          : data?.keyFacts?.subAsset
-            ? [{ label: data.keyFacts.subAsset }]
-            : undefined,
-      ),
+      instrument_type: instrumentType ? [withProvider(instrumentType)] : [],
+      risk_category: [withProvider(mapRiskCategory(profile?.riskBand, data?.riskRating))],
+      asset_classes: mapAssetClasses(data?.assetAllocation ?? []).map(withProvider),
+      regions: mapRegions([...(data?.region ?? []), ...(data?.geography ?? [])]).map(withProvider),
+      industries_gics: mapIndustries(data?.sector ?? []).map(withProvider),
+      custom_groups: [],
     },
     appliedFields: [],
   };

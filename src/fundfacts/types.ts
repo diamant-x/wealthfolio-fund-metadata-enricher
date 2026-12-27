@@ -70,10 +70,13 @@ export interface RawFundFactsCacheRecord {
 }
 
 export interface ProposedTag {
-  key: string;
+  taxonomyId: string;
+  key: string | null;
   label: string;
+  rawLabel: string;
   weight?: number;
-  source: 'fundfacts';
+  mappingStatus: 'mapped' | 'unmapped';
+  source: 'fundfacts' | 'eodhd' | 'provider';
   nativeWriteSupported: false;
 }
 
@@ -81,7 +84,7 @@ export interface NormalizedFundFactsRecord {
   schemaVersion: 1;
   isin: string;
   assetId: string | null;
-  provider: 'FundFacts';
+  provider: 'FundFacts' | 'EODHD';
   sourceUrl: string;
   fetchedAt: string;
   demo?: boolean;
@@ -114,6 +117,7 @@ export interface NormalizedFundFactsRecord {
   assetClasses: FundFactsAllocation[];
   proposedTags: {
     instrument_type: ProposedTag[];
+    risk_category?: ProposedTag[];
     asset_classes: ProposedTag[];
     regions: ProposedTag[];
     industries_gics: ProposedTag[];

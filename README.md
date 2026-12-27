@@ -23,6 +23,9 @@ documented in [`docs/provider-alternatives.md`](docs/provider-alternatives.md).
 - Caches normalized successful responses by ISIN.
 - Supports explicit name replacement and Notes merge.
 - Reports provider and profile updates per asset.
+- Uses EODHD as a fallback only when FundFacts confirms no coverage.
+- Maps provider values to Wealthfolio taxonomy proposals for manual application.
+- Shows exact key, label, and weight in preview and generated Notes.
 - Stores the exact FundFacts JSON in addon storage and a namespaced copy in
   Wealthfolio asset `providerConfig`, so cached data remains available after
   the addon is uninstalled and reinstalled.
@@ -52,10 +55,15 @@ artifact ZIP.
 ## Provider Security
 
 - Store the FundFacts API key with `ctx.api.secrets.set`.
+- Store the optional EODHD key with `eodhd-api-key`.
 - Inject it with the brokered network API.
 - Do not store the key in addon storage, logs, cache, Notes, or source.
 - Do not retry 401, 429, host approval, quota, or offline failures.
 - Never silently replace populated names or Notes.
+
+EODHD uses a query-token API. Its token is read from addon-scoped secret storage
+immediately before constructing the brokered request and is never persisted in
+the cache, logs, or Notes.
 
 Wealthfolio addon-scoped storage is cleared on uninstall. The durable raw cache
 is therefore stored as:

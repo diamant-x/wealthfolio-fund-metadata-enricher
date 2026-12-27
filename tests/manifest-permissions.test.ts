@@ -11,6 +11,7 @@ describe('manifest permissions', () => {
     );
 
     expect(secretsPermission?.functions).toContain('set');
+    expect(secretsPermission?.functions).toContain('get');
     expect(secretsPermission?.functions).toContain('use');
   });
 
@@ -21,9 +22,14 @@ describe('manifest permissions', () => {
     };
 
     expect(manifest.network.allowedHosts).toContain('fundfactsapi.com');
+    expect(manifest.network.allowedHosts).toContain('eodhd.com');
     expect(
       manifest.permissions.find((permission) => permission.category === 'network')
         ?.functions,
     ).toContain('request');
+    expect(
+      manifest.permissions.find((permission) => permission.category === 'secrets')
+        ?.functions,
+    ).toContain('get');
   });
 });

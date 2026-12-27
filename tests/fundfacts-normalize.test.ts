@@ -75,10 +75,11 @@ describe('FundFacts demo normalization', () => {
       keyFacts: demoEnvelope.data?.keyFacts,
     });
     expect(normalized.proposedTags.instrument_type[0]).toMatchObject({
-      key: 'etf',
+      key: 'ETF',
       label: 'ETF',
     });
-    expect(normalized.proposedTags.custom_groups[0]?.label)
-      .toBe('Global Growth Equity');
+    expect(normalized.proposedTags.asset_classes[0]).toMatchObject({
+      key: 'EQUITY',
+    });
   });
 });
