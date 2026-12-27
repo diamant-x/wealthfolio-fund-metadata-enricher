@@ -7,6 +7,12 @@ assets found in activity history, including fully closed positions.
 
 - Discovers assets referenced by all activities.
 - Includes closed positions.
+- Hides holdings explicitly classified as non-funds while keeping unclassified
+  assets as review candidates.
+- Prioritizes assets that have not been successfully enriched.
+- Stores asset-scoped successful-application markers separately from the
+  provider response cache.
+- Requires explicit opt-in before selecting previously enriched assets.
 - Loads the current profile for each asset.
 - Shows valid, invalid, and missing ISIN states.
 - Limits provider selection to five unique valid ISIN assets.

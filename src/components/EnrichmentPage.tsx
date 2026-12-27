@@ -1,10 +1,21 @@
-import type { AddonContext, Asset } from '@wealthfolio/addon-sdk';
+import type { AddonContext } from '@wealthfolio/addon-sdk';
 import { useEffect, useMemo, useState } from 'react';
-import { getCachedRecord, setCachedRecord } from '../cache';
+import {
+  getCachedRecord,
+  setAssetEnrichmentMarker,
+  setCachedRecord,
+} from '../cache';
 import { fetchFundFacts, FundFactsError } from '../fundfacts/client';
 import { normalizeFundFacts } from '../fundfacts/normalize';
 import type { NormalizedFundFactsRecord } from '../fundfacts/types';
 import { buildInventory } from '../inventory';
+import {
+  filterInventoryRows,
+  isSelectableInventoryAsset,
+  sortInventoryRows,
+  validateSelection,
+} from '../inventory-state';
+import type { InventoryFilter } from '../inventory-state';
 import { buildGeneratedNotes, mergeGeneratedNotes } from '../notes';
 import type { InventoryAsset } from '../types';
 import styles from './enrichment.css?inline';
@@ -13,12 +24,12 @@ interface Props {
   ctx: AddonContext;
 }
 
-type Filter = 'all' | 'fund-like' | 'missing-notes' | 'missing-profile' | 'closed' | 'valid-isin' | 'invalid-isin' | 'failed';
-
 export function EnrichmentPage({ ctx }: Props) {
   const [rows, setRows] = useState<InventoryAsset[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<InventoryFilter>('actionable');
+  const [includeEnriched, setIncludeEnriched] = useState(false);
+  const [showExcluded, setShowExcluded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +53,6 @@ export function EnrichmentPage({ ctx }: Props) {
               ...row,
               providerStatus: 'cached' as const,
               lastFetchedAt: cached.fetchedAt,
-              lastAppliedAt: cached.appliedAt,
             }
           : row;
       }));
@@ -58,19 +68,26 @@ export function EnrichmentPage({ ctx }: Props) {
     void reload();
   }, []);
 
-  const filtered = useMemo(() => rows.filter((row) => {
-    if (filter === 'fund-like') return row.kind?.toLowerCase().includes('fund') || row.isinStatus === 'valid';
-    if (filter === 'missing-notes') return !row.hasNotes;
-    if (filter === 'missing-profile') return !row.profileAvailable;
-    if (filter === 'closed') return row.positionStatus === 'closed';
-    if (filter === 'valid-isin') return row.isinStatus === 'valid';
-    if (filter === 'invalid-isin') return row.isinStatus === 'invalid' || row.isinStatus === 'missing';
-    if (filter === 'failed') return row.providerStatus === 'failed';
-    return true;
-  }), [rows, filter]);
+  const filtered = useMemo(
+    () => sortInventoryRows(
+      filterInventoryRows(rows, filter, includeEnriched, showExcluded),
+    ),
+    [rows, filter, includeEnriched, showExcluded],
+  );
+
+  useEffect(() => {
+    setSelected((previous) => {
+      const visibleIds = new Set(
+        filtered
+          .filter((row) => isSelectableInventoryAsset(row, includeEnriched))
+          .map((row) => row.assetId),
+      );
+      return new Set([...previous].filter((assetId) => visibleIds.has(assetId)));
+    });
+  }, [filtered, includeEnriched]);
 
   function toggle(asset: InventoryAsset) {
-    if (asset.isinStatus !== 'valid' || !asset.isin) return;
+    if (!isSelectableInventoryAsset(asset, includeEnriched)) return;
     setSelected((previous) => {
       const next = new Set(previous);
       if (next.has(asset.assetId)) next.delete(asset.assetId);
@@ -95,64 +112,74 @@ export function EnrichmentPage({ ctx }: Props) {
   }
 
   async function fetchSelected() {
-    if (selected.size === 0) {
-      setError('Select at least one asset with a valid ISIN.');
+    let selectedRows;
+    try {
+      selectedRows = validateSelection(
+        [...selected],
+        rows,
+        includeEnriched,
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Review the asset selection.');
       return;
     }
-    if (selected.size > 5) {
-      setError('At most five assets may be selected.');
+    if (selectedRows.length === 0) {
+      setError('Select at least one eligible asset with a valid ISIN.');
       return;
     }
 
     setBusy(true);
     setError(null);
     setResults([]);
-    const nextRecords = { ...records };
-    const selectedRows = rows.filter((row) => selected.has(row.assetId));
+    const nextRecords: Record<string, NormalizedFundFactsRecord> = {};
     let stop = false;
 
-    for (const row of selectedRows) {
-      if (stop || !row.isin) continue;
-      const cached = await getCachedRecord(ctx.api, row.isin);
-      if (cached) {
-        nextRecords[row.assetId] = { ...cached, assetId: row.assetId };
-        continue;
-      }
-
-      try {
-        const envelope = await fetchFundFacts(ctx.api, row.isin);
-        const normalized = normalizeFundFacts(envelope, row.assetId);
-        await setCachedRecord(ctx.api, normalized);
-        nextRecords[row.assetId] = normalized;
-        setRows((current) => current.map((item) =>
-          item.assetId === row.assetId
-            ? { ...item, providerStatus: 'fetched', lastFetchedAt: normalized.fetchedAt }
-            : item,
-        ));
-      } catch (caught) {
-        setRows((current) => current.map((item) =>
-          item.assetId === row.assetId ? { ...item, providerStatus: 'failed' } : item,
-        ));
-        if (caught instanceof FundFactsError) {
-          if (caught.code === 'unauthorized') setError('FundFacts rejected the API key.');
-          else if (caught.code === 'quota') setError('FundFacts quota or burst limit reached.');
-          else if (caught.code === 'host_not_approved') setError('Approve fundfactsapi.com in addon network settings.');
-          else if (caught.code === 'offline') setError('FundFacts could not be reached.');
-          else if (caught.code === 'not_found') setResults((current) => [...current, `${row.name}: no FundFacts factsheet`]);
-          else setResults((current) => [...current, `${row.name}: ${caught.message}`]);
-
-          if (['unauthorized', 'quota', 'host_not_approved', 'offline'].includes(caught.code)) {
-            stop = true;
+    try {
+      for (const row of selectedRows) {
+        if (stop || !row.isin) continue;
+        try {
+          const cached = await getCachedRecord(ctx.api, row.isin);
+          if (cached) {
+            nextRecords[row.assetId] = { ...cached, assetId: row.assetId };
+            continue;
           }
-        } else {
-          setResults((current) => [...current, `${row.name}: provider request failed`]);
+
+          const envelope = await fetchFundFacts(ctx.api, row.isin);
+          const normalized = normalizeFundFacts(envelope, row.assetId);
+          await setCachedRecord(ctx.api, normalized);
+          nextRecords[row.assetId] = normalized;
+          setRows((current) => current.map((item) =>
+            item.assetId === row.assetId
+              ? { ...item, providerStatus: 'fetched', lastFetchedAt: normalized.fetchedAt }
+              : item,
+          ));
+        } catch (caught) {
+          setRows((current) => current.map((item) =>
+            item.assetId === row.assetId ? { ...item, providerStatus: 'failed' } : item,
+          ));
+          if (caught instanceof FundFactsError) {
+            if (caught.code === 'unauthorized') setError('FundFacts rejected the API key.');
+            else if (caught.code === 'quota') setError('FundFacts quota or burst limit reached.');
+            else if (caught.code === 'host_not_approved') setError('Approve fundfactsapi.com in addon network settings.');
+            else if (caught.code === 'offline') setError('FundFacts could not be reached.');
+            else if (caught.code === 'not_found') setResults((current) => [...current, `${row.name}: no FundFacts factsheet`]);
+            else setResults((current) => [...current, `${row.name}: ${caught.message}`]);
+
+            if (['unauthorized', 'quota', 'host_not_approved', 'offline'].includes(caught.code)) {
+              stop = true;
+            }
+          } else {
+            setResults((current) => [...current, `${row.name}: provider cache or request failed`]);
+          }
         }
       }
+    } finally {
+      setRecords(nextRecords);
+      setPreviewAssetId(selectedRows.find((row) => nextRecords[row.assetId])?.assetId ?? null);
+      setReplaceName(false);
+      setMergeNotes(false);
+      setBusy(false);
     }
-
-    setRecords(nextRecords);
-    setPreviewAssetId(selectedRows.find((row) => nextRecords[row.assetId])?.assetId ?? null);
-    setBusy(false);
   }
 
   async function applyPreview() {
@@ -170,7 +197,11 @@ export function EnrichmentPage({ ctx }: Props) {
       const originalNotes = before.notes ?? null;
       const payload: Parameters<typeof ctx.api.assets.updateProfile>[0] = { id: previewAssetId };
 
-      if (replaceName && record.name) payload.name = record.name;
+      if (replaceName && !record.name) {
+        setError('FundFacts did not provide a name to apply.');
+        return;
+      }
+      if (replaceName) payload.name = record.name ?? null;
       if (mergeNotes) {
         const enrichedAt = new Date().toISOString();
         const generated = buildGeneratedNotes({
@@ -189,7 +220,7 @@ export function EnrichmentPage({ ctx }: Props) {
         payload.notes = mergeGeneratedNotes(originalNotes, generated);
       }
 
-      if (!replaceName && !mergeNotes) {
+      if (Object.keys(payload).length === 1) {
         setError('Choose at least one explicit profile change.');
         return;
       }
@@ -197,8 +228,49 @@ export function EnrichmentPage({ ctx }: Props) {
         setError('The asset name changed during review. Re-read and review it again.');
         return;
       }
+      if (mergeNotes && (originalNotes ?? '') !== (row.notes ?? '')) {
+        setError('The asset Notes changed during review. Re-read and review them again.');
+        return;
+      }
 
-      await ctx.api.assets.updateProfile(payload);
+      const updated = await ctx.api.assets.updateProfile(payload);
+      const appliedAt = new Date().toISOString();
+      const appliedFields = Object.keys(payload).filter((field) => field !== 'id');
+      let markerSaved = false;
+      try {
+        await setAssetEnrichmentMarker(ctx.api, {
+          schemaVersion: 1,
+          assetId: previewAssetId,
+          isin: record.isin,
+          appliedAt,
+          appliedFields,
+          profileSnapshot: {
+            ...(replaceName ? { name: updated.name ?? null } : {}),
+            ...(mergeNotes ? { notes: updated.notes ?? null } : {}),
+          },
+        });
+        markerSaved = true;
+      } catch {
+        try {
+          await setCachedRecord(ctx.api, {
+            ...record,
+            assetId: previewAssetId,
+            appliedAt,
+            appliedFields,
+          });
+          setResults((current) => [
+            ...current,
+            `${row.name}: profile updated and recovery marker saved`,
+          ]);
+        } catch {
+          setResults((current) => [
+            ...current,
+            `${row.name}: profile updated, but addon enrichment state could not be saved`,
+          ]);
+          setError('The profile changed, but its enrichment status could not be persisted.');
+          return;
+        }
+      }
       setResults((current) => [...current, `${row.name}: profile updated`]);
       setRows((current) => current.map((item) =>
         item.assetId === previewAssetId
@@ -206,23 +278,40 @@ export function EnrichmentPage({ ctx }: Props) {
               ...item,
               name: payload.name ?? item.name,
               hasNotes: payload.notes ? payload.notes.trim().length > 0 : item.hasNotes,
+              notes: updated.notes ?? item.notes,
               providerStatus: 'cached',
-              lastAppliedAt: new Date().toISOString(),
+              enrichmentState: 'enriched',
+              enrichmentAppliedAt: appliedAt,
+              enrichmentAppliedFields: appliedFields,
+              lastAppliedAt: appliedAt,
             }
           : item,
       ));
-      const cached = await getCachedRecord(ctx.api, record.isin);
-      if (cached) {
-        await setCachedRecord(ctx.api, {
-          ...cached,
-          assetId: previewAssetId,
-          appliedAt: new Date().toISOString(),
-          appliedFields: [
-            ...(replaceName ? ['name'] : []),
-            ...(mergeNotes ? ['notes'] : []),
-          ],
-        });
+      if (markerSaved) {
+        try {
+          await setCachedRecord(ctx.api, {
+            ...record,
+            assetId: previewAssetId,
+            appliedAt,
+            appliedFields,
+          });
+        } catch {
+          ctx.api.logger.warn(
+            `FundFacts cache application metadata for asset ${previewAssetId} was not saved.`,
+          );
+        }
       }
+      const nextPreviewId = previewRows.find(
+        (queuedRow) => queuedRow.assetId !== previewAssetId,
+      )?.assetId ?? null;
+      setRecords((current) => {
+        const next = { ...current };
+        delete next[previewAssetId];
+        return next;
+      });
+      setPreviewAssetId(nextPreviewId);
+      setReplaceName(false);
+      setMergeNotes(false);
       ctx.api.toast.success('Asset profile updated.');
     } catch (caught) {
       setResults((current) => [...current, `${row.name}: profile update failed`]);
@@ -234,6 +323,7 @@ export function EnrichmentPage({ ctx }: Props) {
 
   const preview = previewAssetId ? records[previewAssetId] : null;
   const previewRow = previewAssetId ? rows.find((row) => row.assetId === previewAssetId) : null;
+  const previewRows = rows.filter((row) => Boolean(records[row.assetId]));
   const cacheHits = selected.size > 0
     ? rows.filter((row) => selected.has(row.assetId) && row.providerStatus === 'cached').length
     : 0;
@@ -264,9 +354,17 @@ export function EnrichmentPage({ ctx }: Props) {
       <section className="fe-toolbar">
         <label>
           Filter
-          <select value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
-            <option value="all">All activity assets</option>
-            <option value="fund-like">Fund-like</option>
+          <select
+            value={filter}
+            onChange={(event) => {
+              const nextFilter = event.target.value as InventoryFilter;
+              setFilter(nextFilter);
+              if (nextFilter === 'enriched') setIncludeEnriched(true);
+            }}
+          >
+            <option value="actionable">Needs enrichment</option>
+            <option value="all">All eligible assets</option>
+            <option value="enriched">Already enriched</option>
             <option value="missing-notes">Missing Notes</option>
             <option value="missing-profile">Missing profile data</option>
             <option value="closed">Closed positions</option>
@@ -274,6 +372,28 @@ export function EnrichmentPage({ ctx }: Props) {
             <option value="invalid-isin">Invalid or missing ISIN</option>
             <option value="failed">Failed enrichment</option>
           </select>
+        </label>
+        <label className="fe-inline-toggle">
+          <input
+            type="checkbox"
+            checked={includeEnriched}
+            onChange={(event) => {
+              setIncludeEnriched(event.target.checked);
+              if (event.target.checked && filter === 'enriched') setFilter('enriched');
+            }}
+          />
+          Include enriched assets
+        </label>
+        <label className="fe-inline-toggle">
+          <input
+            type="checkbox"
+            checked={showExcluded}
+            onChange={(event) => {
+              setShowExcluded(event.target.checked);
+              if (event.target.checked) setFilter('all');
+            }}
+          />
+          Show excluded non-funds
         </label>
         <div>
           <strong>{selected.size} of 5 selected</strong>
@@ -292,6 +412,8 @@ export function EnrichmentPage({ ctx }: Props) {
                 <th>Select</th>
                 <th>Name</th>
                 <th>ISIN / display code</th>
+                <th>Type</th>
+                <th>Enrichment</th>
                 <th>Status</th>
                 <th>Currency</th>
                 <th>Notes</th>
@@ -307,7 +429,7 @@ export function EnrichmentPage({ ctx }: Props) {
                     <input
                       type="checkbox"
                       checked={selected.has(row.assetId)}
-                      disabled={row.isinStatus !== 'valid'}
+                      disabled={!isSelectableInventoryAsset(row, includeEnriched)}
                       onChange={() => toggle(row)}
                       aria-label={`Select ${row.name}`}
                     />
@@ -316,6 +438,16 @@ export function EnrichmentPage({ ctx }: Props) {
                   <td>
                     <strong>{row.isin ?? 'Missing ISIN'}</strong>
                     <small>{row.displayCode ?? 'No display code'}</small>
+                  </td>
+                  <td>
+                    <strong>{row.candidateKind}</strong>
+                    <small>{row.nativeClassification?.name ?? 'Unclassified / review candidate'}</small>
+                    {row.excludedReason && <small>{row.excludedReason}</small>}
+                  </td>
+                  <td>
+                    <strong>{row.enrichmentState}</strong>
+                    <small>{row.enrichmentAppliedAt ?? 'Never applied'}</small>
+                    <small>{row.enrichmentAppliedFields.join(', ') || 'No applied fields'}</small>
                   </td>
                   <td>{row.positionStatus}</td>
                   <td>{row.currency || 'Unknown'}</td>
@@ -336,6 +468,25 @@ export function EnrichmentPage({ ctx }: Props) {
       {preview && previewRow && (
         <section className="fe-preview">
           <h2>Review: {previewRow.name}</h2>
+          {previewRows.length > 1 && (
+            <div className="fe-preview-queue" aria-label="Fetched assets to review">
+              {previewRows.map((queuedRow) => (
+                <button
+                  key={queuedRow.assetId}
+                  type="button"
+                  onClick={() => {
+                    setPreviewAssetId(queuedRow.assetId);
+                    setReplaceName(false);
+                    setMergeNotes(false);
+                  }}
+                  disabled={busy}
+                  aria-pressed={queuedRow.assetId === previewAssetId}
+                >
+                  {queuedRow.name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="fe-comparison">
             <div>
               <h3>Current profile</h3>
@@ -366,7 +517,12 @@ export function EnrichmentPage({ ctx }: Props) {
           </div>
 
           <label className="fe-choice">
-            <input type="checkbox" checked={replaceName} onChange={(event) => setReplaceName(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={replaceName}
+              disabled={!preview.name}
+              onChange={(event) => setReplaceName(event.target.checked)}
+            />
             Replace populated name explicitly
           </label>
           <label className="fe-choice">
@@ -377,7 +533,24 @@ export function EnrichmentPage({ ctx }: Props) {
             <button type="button" onClick={() => void applyPreview()} disabled={busy || (!replaceName && !mergeNotes)}>
               Confirm and apply
             </button>
-            <button type="button" onClick={() => setPreviewAssetId(null)}>Skip</button>
+            <button
+              type="button"
+              onClick={() => {
+                const remainingRows = previewRows.filter(
+                  (queuedRow) => queuedRow.assetId !== previewAssetId,
+                );
+                setRecords((current) => {
+                  const next = { ...current };
+                  if (previewAssetId) delete next[previewAssetId];
+                  return next;
+                });
+                setPreviewAssetId(remainingRows[0]?.assetId ?? null);
+                setReplaceName(false);
+                setMergeNotes(false);
+              }}
+            >
+              Skip
+            </button>
           </div>
         </section>
       )}

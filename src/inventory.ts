@@ -1,4 +1,14 @@
 import type { ActivityDetails, Asset, Holding, HostAPI } from '@wealthfolio/addon-sdk';
+import {
+  classifyInstrumentType,
+  snapshotClassification,
+} from './classification';
+import {
+  deleteClassificationSnapshot,
+  getClassificationSnapshot,
+  loadOrMigrateAssetEnrichmentMarker,
+  setClassificationSnapshot,
+} from './cache';
 import { extractIsin } from './isin';
 import type { InventoryAsset } from './types';
 
@@ -27,11 +37,20 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
     }
   }
 
+  const holdingsByAssetId = new Map<string, Holding[]>();
+  for (const holding of holdings as Holding[]) {
+    const assetId = holding.instrument?.id;
+    if (!assetId) continue;
+    const existing = holdingsByAssetId.get(assetId) ?? [];
+    existing.push(holding);
+    holdingsByAssetId.set(assetId, existing);
+  }
   const openAssetIds = new Set(
-    (holdings as Holding[])
-      .filter((holding) => Number(holding.quantity) !== 0)
-      .map((holding) => holding.instrument?.id)
-      .filter((assetId): assetId is string => Boolean(assetId)),
+    [...holdingsByAssetId]
+      .filter(([, assetHoldings]) =>
+        assetHoldings.some((holding) => Number(holding.quantity) !== 0),
+      )
+      .map(([assetId]) => assetId),
   );
 
   const rows = await Promise.all(
@@ -46,6 +65,37 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
 
       const profileRecord = (profile ?? {}) as unknown as Record<string, unknown>;
       const isinResult = extractIsin(profileRecord, hint?.symbol);
+      const assetHoldings = holdingsByAssetId.get(assetId);
+      const liveClassification = snapshotClassification(
+        assetHoldings
+          ?.map((holding) => holding.instrument?.classifications?.assetType)
+          .find(Boolean),
+      );
+      const storedClassification = await getClassificationSnapshot(api, assetId);
+      if (liveClassification) {
+        await setClassificationSnapshot(api, assetId, liveClassification);
+      } else if (assetHoldings) {
+        await deleteClassificationSnapshot(api, assetId);
+      }
+      const nativeClassification = liveClassification
+        ?? (assetHoldings ? null : storedClassification);
+      const candidateKind = classifyInstrumentType(nativeClassification);
+      const enrichmentMarker = await loadOrMigrateAssetEnrichmentMarker(
+        api,
+        assetId,
+        isinResult.isin,
+      );
+      const appliedProfileChanged = enrichmentMarker
+        ? Object.entries(enrichmentMarker.profileSnapshot).some(
+            ([field, value]) => profile?.[field as keyof Asset] !== value,
+          )
+        : false;
+      const enrichmentState = !enrichmentMarker
+        ? 'not-enriched'
+        : enrichmentMarker.isin !== isinResult.isin || appliedProfileChanged
+          ? 'needs-review'
+          : 'enriched';
+
       return {
         assetId,
         profileAvailable: profile !== null,
@@ -59,10 +109,18 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
         notes: profile?.notes ?? null,
         positionStatus: openAssetIds.has(assetId) ? 'open' : 'closed',
         hasNotes: Boolean(profile?.notes?.trim()),
+        candidateKind,
+        nativeClassification,
+        excludedReason: candidateKind === 'non-fund'
+          ? `Classified as ${nativeClassification?.name ?? 'a non-fund'}`
+          : null,
+        enrichmentState,
+        enrichmentAppliedAt: enrichmentMarker?.appliedAt ?? null,
+        enrichmentAppliedFields: enrichmentMarker?.appliedFields ?? [],
         sourceHint: 'activity',
         providerStatus: 'none',
         lastFetchedAt: null,
-        lastAppliedAt: null,
+        lastAppliedAt: enrichmentMarker?.appliedAt ?? null,
       };
     }),
   );
