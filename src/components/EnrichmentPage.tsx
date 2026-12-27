@@ -40,7 +40,9 @@ export function EnrichmentPage({ ctx }: Props) {
   const [replaceName, setReplaceName] = useState(false);
   const [mergeNotes, setMergeNotes] = useState(false);
   const [apiKey, setApiKey] = useState('');
-  const [apiKeySaved, setApiKeySaved] = useState(false);
+  const [apiKeyConfiguredAt, setApiKeyConfiguredAt] = useState<string | null>(null);
+  const [apiKeyStatusLoading, setApiKeyStatusLoading] = useState(true);
+  const [editingApiKey, setEditingApiKey] = useState(false);
   const apiKeySavedThisSession = useRef(false);
   const [results, setResults] = useState<string[]>([]);
 
@@ -73,11 +75,18 @@ export function EnrichmentPage({ ctx }: Props) {
     void ctx.api.storage.get(API_KEY_CONFIGURED_KEY)
       .then((value) => {
         if (!apiKeySavedThisSession.current) {
-          setApiKeySaved(value === 'true');
+          setApiKeyConfiguredAt(
+            value && value !== 'false'
+              ? value === 'true' ? 'Configured' : value
+              : null,
+          );
         }
       })
       .catch(() => {
         ctx.api.logger.warn('Could not read the FundFacts API key status.');
+      })
+      .finally(() => {
+        setApiKeyStatusLoading(false);
       });
   }, []);
 
@@ -119,9 +128,12 @@ export function EnrichmentPage({ ctx }: Props) {
       await ctx.api.secrets.set('fundfacts-api-key', apiKey.trim());
       apiKeySavedThisSession.current = true;
       setApiKey('');
-      setApiKeySaved(true);
+      const configuredAt = new Date().toISOString();
+      setApiKeyConfiguredAt(configuredAt);
+      setApiKeyStatusLoading(false);
+      setEditingApiKey(false);
       try {
-        await ctx.api.storage.set(API_KEY_CONFIGURED_KEY, 'true');
+        await ctx.api.storage.set(API_KEY_CONFIGURED_KEY, configuredAt);
       } catch {
         ctx.api.logger.warn('FundFacts API key saved, but its status flag was not persisted.');
       }
@@ -356,21 +368,73 @@ export function EnrichmentPage({ ctx }: Props) {
       <p>Discover assets with activity history, including closed positions, then fetch and review FundFacts metadata.</p>
 
       <section className="fe-settings">
-        <h2>FundFacts API key</h2>
-        <div className="fe-key-row">
-          <input
-            type="password"
-            value={apiKey}
-            onChange={(event) => setApiKey(event.target.value)}
-            placeholder="FundFacts API key"
-          />
-          <button type="button" onClick={() => void saveApiKey()} disabled={busy}>Save securely</button>
+        <div className="fe-settings-heading">
+          <div>
+            <h2>FundFacts API key</h2>
+            <span className={
+              apiKeyStatusLoading
+                ? 'fe-key-status fe-key-status--checking'
+                : apiKeyConfiguredAt
+                  ? 'fe-key-status fe-key-status--configured'
+                  : 'fe-key-status fe-key-status--unconfirmed'
+            }>
+              {apiKeyStatusLoading
+                ? 'Checking configuration...'
+                : apiKeyConfiguredAt
+                  ? 'Configured securely for this addon'
+                  : 'Configuration not confirmed'}
+            </span>
+          </div>
+          {!editingApiKey && !apiKeyStatusLoading && (
+            <button type="button" onClick={() => setEditingApiKey(true)} disabled={busy}>
+              {apiKeyConfiguredAt ? 'Replace API key' : 'Add API key'}
+            </button>
+          )}
         </div>
-        <small>
-          {apiKeySaved
-            ? 'API key saved for this addon. Re-enter it only when replacing it.'
-            : 'The key is stored in Wealthfolio secret storage and is injected by the broker.'}
-        </small>
+        {editingApiKey && (
+          <div className="fe-key-editor">
+            <div className="fe-key-row">
+              <input
+                type="password"
+                autoComplete="off"
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="Enter FundFacts API key"
+              />
+              <button type="button" onClick={() => void saveApiKey()} disabled={busy}>
+                Save securely
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setApiKey('');
+                  setEditingApiKey(false);
+                }}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+            </div>
+            <small>
+              The key is stored in Wealthfolio secret storage and is never shown again.
+            </small>
+          </div>
+        )}
+        {!editingApiKey && apiKeyConfiguredAt && (
+          <small>
+            Saved for this addon
+            {apiKeyConfiguredAt !== 'Configured'
+              ? ` on ${new Date(apiKeyConfiguredAt).toLocaleString()}`
+              : ''}
+            . Use Replace API key only when rotating it.
+          </small>
+        )}
+        {!editingApiKey && !apiKeyStatusLoading && !apiKeyConfiguredAt && (
+          <small>
+            The addon does not store a readable key. Add or re-enter the key to
+            confirm secure configuration.
+          </small>
+        )}
       </section>
 
       {error && <div className="fe-error" role="alert">{error}</div>}

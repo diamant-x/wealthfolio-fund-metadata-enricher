@@ -15,6 +15,12 @@
 .fe-preview-queue { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .fe-preview-queue button[aria-pressed="true"] { outline: 2px solid var(--ring, #52525b); }
 .fe-key-row { display: flex; gap: 8px; }
+.fe-settings-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.fe-key-editor { margin-top: 12px; }
+.fe-key-status { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 600; }
+.fe-key-status--configured { color: #15803d; }
+.fe-key-status--unconfirmed { color: #b45309; }
+.fe-key-status--checking { color: #71717a; }
 .fe-key-row input { max-width: 420px; flex: 1; }
 .fund-enricher input, .fund-enricher select, .fund-enricher button {
   min-height: 36px;
