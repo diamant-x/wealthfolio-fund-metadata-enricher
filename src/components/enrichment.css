@@ -1,0 +1,58 @@
+.fund-enricher {
+  max-width: 1400px;
+  margin: 0 auto;
+  color: var(--foreground, #18181b);
+  font-family: inherit;
+}
+.fund-enricher h1 { margin-bottom: 4px; }
+.fund-enricher h2 { font-size: 18px; }
+.fund-enricher section { margin-top: 18px; }
+.fe-settings, .fe-preview, .fe-results {
+  border: 1px solid var(--border, #d4d4d8);
+  border-radius: 8px;
+  padding: 16px;
+}
+.fe-key-row { display: flex; gap: 8px; }
+.fe-key-row input { max-width: 420px; flex: 1; }
+.fund-enricher input, .fund-enricher select, .fund-enricher button {
+  min-height: 36px;
+  border: 1px solid var(--border, #d4d4d8);
+  border-radius: 6px;
+  padding: 7px 10px;
+  background: var(--background, white);
+  color: inherit;
+}
+.fund-enricher button { cursor: pointer; }
+.fund-enricher button:disabled { cursor: not-allowed; opacity: 0.55; }
+.fe-error {
+  margin-top: 16px;
+  border: 1px solid #dc2626;
+  border-radius: 6px;
+  padding: 10px;
+  color: #991b1b;
+}
+.fe-toolbar { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
+.fe-toolbar label { display: grid; gap: 6px; }
+.fe-toolbar > div { display: flex; align-items: center; gap: 12px; }
+.fe-toolbar > div span { color: #71717a; }
+.fe-table-wrap { overflow-x: auto; }
+.fund-enricher table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.fund-enricher th, .fund-enricher td {
+  border-bottom: 1px solid var(--border, #e4e4e7);
+  padding: 10px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.fund-enricher td small { display: block; color: #71717a; }
+.fe-comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.fe-comparison > div { border: 1px solid var(--border, #e4e4e7); border-radius: 6px; padding: 12px; }
+.fe-comparison dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; }
+.fe-comparison dt { font-weight: 600; }
+.fe-comparison dd { margin: 0; white-space: pre-wrap; }
+.fe-choice { display: block; margin: 10px 0; }
+.fe-choice input { margin-right: 8px; }
+.fe-actions { display: flex; gap: 8px; }
+@media (max-width: 800px) {
+  .fe-toolbar, .fe-comparison { grid-template-columns: 1fr; display: grid; }
+  .fe-toolbar > div { align-items: start; flex-wrap: wrap; }
+}

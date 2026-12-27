@@ -1,0 +1,39 @@
+# Wealthfolio Fund Metadata Enricher
+
+Standalone Wealthfolio addon for reviewing and applying FundFacts metadata to
+assets found in activity history, including fully closed positions.
+
+## Phase 1
+
+- Discovers assets referenced by all activities.
+- Includes closed positions.
+- Loads the current profile for each asset.
+- Shows valid, invalid, and missing ISIN states.
+- Limits provider selection to five unique valid ISIN assets.
+- Uses brokered FundFacts network requests and secret storage.
+- Caches normalized successful responses by ISIN.
+- Supports explicit name replacement and Notes merge.
+- Reports provider and profile updates per asset.
+
+## Development
+
+```bash
+npm install
+npm test
+npm run build
+npm run bundle
+```
+
+## Provider Security
+
+- Store the FundFacts API key with `ctx.api.secrets.set`.
+- Inject it with the brokered network API.
+- Do not store the key in addon storage, logs, cache, Notes, or source.
+- Do not retry 401, 429, host approval, quota, or offline failures.
+- Never silently replace populated names or Notes.
+
+## Scope
+
+This addon does not change Renta 4 or DeGiro import behavior. It does not claim
+or write native Wealthfolio taxonomy assignments. FundFacts factsheet branding
+is not treated as a fund or issuer logo.

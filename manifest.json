@@ -1,0 +1,61 @@
+{
+  "id": "wealthfolio-fund-metadata-enricher",
+  "name": "Fund Metadata Enricher",
+  "version": "0.1.0",
+  "description": "Review and apply FundFacts metadata to Wealthfolio assets without changing importers.",
+  "license": "MIT",
+  "main": "addon.js",
+  "sdkVersion": "3.14.1",
+  "minWealthfolioVersion": "3.14.0",
+  "keywords": ["wealthfolio", "funds", "fundfacts", "metadata"],
+  "network": {
+    "allowedHosts": ["fundfactsapi.com"]
+  },
+  "permissions": [
+    {
+      "category": "activities",
+      "functions": ["getAll"],
+      "purpose": "Discover assets referenced by activity history, including fully closed positions."
+    },
+    {
+      "category": "assets",
+      "functions": ["getProfile", "updateProfile"],
+      "purpose": "Preview and update reviewed Wealthfolio asset profiles."
+    },
+    {
+      "category": "portfolio",
+      "functions": ["getHoldings"],
+      "purpose": "Distinguish open positions from closed positions."
+    },
+    {
+      "category": "network",
+      "functions": ["request"],
+      "purpose": "Fetch metadata from the approved FundFacts API host."
+    },
+    {
+      "category": "secrets",
+      "functions": ["use"],
+      "purpose": "Store and inject the user's FundFacts API key without exposing it in addon code."
+    }
+  ],
+  "contributes": {
+    "routes": [{ "id": "wealthfolio-fund-metadata-enricher" }],
+    "links": {
+      "sidebar": [
+        {
+          "id": "wealthfolio-fund-metadata-enricher",
+          "route": "wealthfolio-fund-metadata-enricher",
+          "label": "Fund Metadata",
+          "icon": "tag",
+          "order": 250
+        }
+      ]
+    }
+  },
+  "hostDependencies": {
+    "@wealthfolio/addon-sdk": "^3.14.1",
+    "@wealthfolio/ui": "^3.14.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}
