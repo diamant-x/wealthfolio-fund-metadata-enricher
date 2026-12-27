@@ -15,6 +15,7 @@ import type { InventoryAsset } from './types';
 interface ActivityHints {
   symbol: string;
   name: string | null;
+  metadata: Array<Record<string, unknown>>;
 }
 
 export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
@@ -33,7 +34,10 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
       hints.set(activity.assetId, {
         symbol: activity.assetSymbol,
         name: activity.assetName ?? null,
+        metadata: activity.metadata ? [activity.metadata] : [],
       });
+    } else if (activity.metadata) {
+      existing.metadata.push(activity.metadata);
     }
   }
 
@@ -64,7 +68,10 @@ export async function buildInventory(api: HostAPI): Promise<InventoryAsset[]> {
       }
 
       const profileRecord = (profile ?? {}) as unknown as Record<string, unknown>;
-      const isinResult = extractIsin(profileRecord, hint?.symbol);
+      const isinResult = extractIsin(profileRecord, {
+        symbol: hint?.symbol,
+        metadata: hint?.metadata,
+      });
       const assetHoldings = holdingsByAssetId.get(assetId);
       const liveClassification = snapshotClassification(
         assetHoldings

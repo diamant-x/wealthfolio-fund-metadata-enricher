@@ -36,21 +36,47 @@ export function extractIsin(profile: Record<string, unknown>, hint: unknown): {
     profile.instrumentIsin,
     profile.instrumentISIN,
   ];
-  for (const candidate of explicitCandidates) {
-    const normalized = normalizeIsin(candidate);
-    if (normalized) {
-      return { isin: normalized, status: isValidIsin(normalized) ? 'valid' : 'invalid' };
+  let invalidCandidate: string | null = null;
+  const candidates = [...explicitCandidates];
+
+  candidates.push(
+    profile.displayCode,
+    profile.instrumentSymbol,
+    profile.metadata,
+    profile.providerConfig,
+    hint,
+  );
+  const scanStrings = (value: unknown, depth = 0): string[] => {
+    if (depth > 4 || value === null || value === undefined) return [];
+    if (typeof value === 'string') return [value];
+    if (Array.isArray(value)) {
+      return value.flatMap((item) => scanStrings(item, depth + 1));
+    }
+    if (typeof value === 'object') {
+      return Object.values(value).flatMap((item) => scanStrings(item, depth + 1));
+    }
+    return [];
+  };
+
+  for (const candidate of candidates) {
+    for (const value of scanStrings(candidate)) {
+      const normalized = normalizeIsin(value);
+      if (normalized) {
+        if (isValidIsin(normalized)) return { isin: normalized, status: 'valid' };
+        invalidCandidate ??= normalized;
+        continue;
+      }
+      const match = value.trim().toUpperCase().match(
+        /(?<![A-Z0-9])[A-Z]{2}[A-Z0-9]{9}[0-9](?![A-Z0-9])/,
+      );
+      if (match) {
+        if (isValidIsin(match[0])) return { isin: match[0], status: 'valid' };
+        invalidCandidate ??= match[0];
+      }
     }
   }
 
-  const fallbackCandidates = [profile.displayCode, profile.instrumentSymbol, hint];
-  for (const candidate of fallbackCandidates) {
-    if (typeof candidate !== 'string') continue;
-    const match = candidate.trim().toUpperCase().match(/(?<![A-Z0-9])[A-Z]{2}[A-Z0-9]{9}[0-9](?![A-Z0-9])/);
-    if (match) {
-      return { isin: match[0], status: isValidIsin(match[0]) ? 'valid' : 'invalid' };
-    }
-  }
-
-  return { isin: null, status: 'missing' };
+  return invalidCandidate
+    ? { isin: invalidCandidate, status: 'invalid' }
+    : { isin: null, status: 'missing' };
 }

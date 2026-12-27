@@ -1,5 +1,5 @@
 import type { AddonContext } from '@wealthfolio/addon-sdk';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getCachedRecord,
   setAssetEnrichmentMarker,
@@ -20,6 +20,8 @@ import { buildGeneratedNotes, mergeGeneratedNotes } from '../notes';
 import type { InventoryAsset } from '../types';
 import styles from './enrichment.css?inline';
 
+const API_KEY_CONFIGURED_KEY = 'fundfacts-api-key-configured';
+
 interface Props {
   ctx: AddonContext;
 }
@@ -38,6 +40,8 @@ export function EnrichmentPage({ ctx }: Props) {
   const [replaceName, setReplaceName] = useState(false);
   const [mergeNotes, setMergeNotes] = useState(false);
   const [apiKey, setApiKey] = useState('');
+  const [apiKeySaved, setApiKeySaved] = useState(false);
+  const apiKeySavedThisSession = useRef(false);
   const [results, setResults] = useState<string[]>([]);
 
   async function reload() {
@@ -66,6 +70,15 @@ export function EnrichmentPage({ ctx }: Props) {
 
   useEffect(() => {
     void reload();
+    void ctx.api.storage.get(API_KEY_CONFIGURED_KEY)
+      .then((value) => {
+        if (!apiKeySavedThisSession.current) {
+          setApiKeySaved(value === 'true');
+        }
+      })
+      .catch(() => {
+        ctx.api.logger.warn('Could not read the FundFacts API key status.');
+      });
   }, []);
 
   const filtered = useMemo(
@@ -104,7 +117,14 @@ export function EnrichmentPage({ ctx }: Props) {
     }
     try {
       await ctx.api.secrets.set('fundfacts-api-key', apiKey.trim());
+      apiKeySavedThisSession.current = true;
       setApiKey('');
+      setApiKeySaved(true);
+      try {
+        await ctx.api.storage.set(API_KEY_CONFIGURED_KEY, 'true');
+      } catch {
+        ctx.api.logger.warn('FundFacts API key saved, but its status flag was not persisted.');
+      }
       ctx.api.toast.success('FundFacts API key saved securely.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not save the API key.');
@@ -346,7 +366,11 @@ export function EnrichmentPage({ ctx }: Props) {
           />
           <button type="button" onClick={() => void saveApiKey()} disabled={busy}>Save securely</button>
         </div>
-        <small>The key is stored in Wealthfolio secret storage and is injected by the broker.</small>
+        <small>
+          {apiKeySaved
+            ? 'API key saved for this addon. Re-enter it only when replacing it.'
+            : 'The key is stored in Wealthfolio secret storage and is injected by the broker.'}
+        </small>
       </section>
 
       {error && <div className="fe-error" role="alert">{error}</div>}
@@ -430,6 +454,15 @@ export function EnrichmentPage({ ctx }: Props) {
                       type="checkbox"
                       checked={selected.has(row.assetId)}
                       disabled={!isSelectableInventoryAsset(row, includeEnriched)}
+                      title={
+                        row.candidateKind === 'non-fund'
+                          ? 'Excluded because Wealthfolio classifies this asset as a non-fund'
+                          : row.isinStatus !== 'valid'
+                            ? 'A valid ISIN is required before provider selection'
+                            : row.enrichmentState === 'enriched' && !includeEnriched
+                              ? 'Enable Include enriched assets to select this row'
+                              : 'Select for enrichment'
+                      }
                       onChange={() => toggle(row)}
                       aria-label={`Select ${row.name}`}
                     />
@@ -438,6 +471,7 @@ export function EnrichmentPage({ ctx }: Props) {
                   <td>
                     <strong>{row.isin ?? 'Missing ISIN'}</strong>
                     <small>{row.displayCode ?? 'No display code'}</small>
+                    <small>{row.isinStatus}</small>
                   </td>
                   <td>
                     <strong>{row.candidateKind}</strong>

@@ -34,4 +34,47 @@ describe('ISIN helpers', () => {
       status: 'missing',
     });
   });
+
+  it('extracts an ISIN from activity metadata', () => {
+    expect(extractIsin({}, {
+      symbol: 'FUND-TICKER',
+      metadata: {
+        resolvedFund: {
+          isin: 'IE00B4L5Y983',
+          name: 'Example fund',
+        },
+      },
+    })).toEqual({
+      isin: 'IE00B4L5Y983',
+      status: 'valid',
+    });
+  });
+
+  it('extracts an ISIN from nested profile provider config', () => {
+    expect(extractIsin({
+      providerConfig: {
+        manual: {
+          identifier: 'IE00B4L5Y983',
+        },
+      },
+    }, null)).toEqual({
+      isin: 'IE00B4L5Y983',
+      status: 'valid',
+    });
+  });
+
+  it('prefers a valid resolved ISIN over an invalid symbol', () => {
+    expect(extractIsin({
+      instrumentSymbol: 'IE00B4L5Y984',
+    }, {
+      metadata: {
+        resolvedFund: {
+          isin: 'IE00B4L5Y983',
+        },
+      },
+    })).toEqual({
+      isin: 'IE00B4L5Y983',
+      status: 'valid',
+    });
+  });
 });

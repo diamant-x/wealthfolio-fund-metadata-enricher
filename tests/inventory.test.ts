@@ -211,4 +211,31 @@ describe('fund inventory classification and progress', () => {
     expect(inventory.find((row) => row.assetId === 'fund')?.enrichmentState)
       .toBe('not-enriched');
   });
+
+  it('finds a valid ISIN in Renta activity metadata when symbols are tickers', async () => {
+    const { api } = mockApi();
+    const originalGetAll = api.activities.getAll;
+    api.activities.getAll = async () => {
+      const activities = await originalGetAll();
+      const fund = activities.find((item) => item.assetId === 'fund');
+      return [
+        ...activities.filter((item) => item.assetId !== 'fund'),
+        {
+          ...fund,
+          assetSymbol: 'FUND-TICKER',
+          metadata: {
+            resolvedFund: {
+              isin: 'IE00B4L5Y983',
+              name: 'Mutual Fund',
+            },
+          },
+        } as ActivityDetails,
+      ];
+    };
+    const inventory = await buildInventory(api);
+    expect(inventory.find((row) => row.assetId === 'fund')).toMatchObject({
+      isin: 'IE00B4L5Y983',
+      isinStatus: 'valid',
+    });
+  });
 });
